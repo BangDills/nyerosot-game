@@ -444,6 +444,12 @@
 
     // Player color ground ring
     if (p.state !== 'FALLING') {
+      if (p.team) {
+        ctx.fillStyle = p.team === 'blue' ? 'rgba(56, 189, 248, 0.35)' : 'rgba(244, 63, 94, 0.35)';
+        ctx.beginPath();
+        ctx.ellipse(0, 15, (m.radius + 14), (m.radius * 0.56 + 8), 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.strokeStyle = isMe ? '#FFFFFF' : p.color;
       ctx.lineWidth = isMe ? 4.5 : 3;
       ctx.beginPath();
@@ -685,7 +691,7 @@
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = p.slot === 1 ? '#1F2937' : '#FFFFFF';
+      ctx.fillStyle = (!p.team && p.slot === 1) ? '#1F2937' : '#FFFFFF';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(tag, 0, -0.5);

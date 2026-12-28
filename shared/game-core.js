@@ -7,10 +7,27 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
-  const TARGET_SCORE = 5;
+  const MAX_ROUNDS = 5;
+  const TARGET_SCORE = MAX_ROUNDS;
   const MAX_PLAYERS = 4;
+  const WALL_COUNT = 8;
 
   const PLAYER_COLORS = ['#E53935', '#F5B82E', '#7E57C2', '#00897B'];
+
+  const GAME_MODES = {
+    ffa: { id: 'ffa', name: 'Free For All', shortName: 'FFA' },
+    coop: { id: 'coop', name: 'Co-op 2v2', shortName: '2v2' }
+  };
+
+  const MAPS = {
+    normal: { id: 'normal', name: 'Normal', icon: '🧊' },
+    ice_wall: { id: 'ice_wall', name: 'Tembok Es', icon: '🧱' }
+  };
+
+  const TEAMS = {
+    blue: { id: 'blue', name: 'Tim Biru', color: '#0284C7' },
+    red: { id: 'red', name: 'Tim Merah', color: '#E11D48' }
+  };
 
   const RIDERS = {
     bocah: {
@@ -326,9 +343,52 @@
     };
   }
 
-  function makePlayerState(def, slot, spawnAngle, spawnDist) {
+  function createWalls(mapId) {
+    if (mapId !== 'ice_wall') return [];
+    const walls = [];
+    for (let i = 0; i < WALL_COUNT; i++) {
+      walls.push({ id: i, hp: 2, maxHp: 2, hitCd: 0, flash: 0 });
+    }
+    return walls;
+  }
+
+  function isEnemy(world, a, b) {
+    if (!a || !b || a.id === b.id) return false;
+    if (world.gameMode === 'coop') return a.team !== b.team;
+    return true;
+  }
+
+  function computeSpawnAngles(players, gameMode, round) {
+    const count = players.length;
+    const angles = new Array(count).fill(0);
+    if (gameMode === 'coop') {
+      const shift = (round - 1) * 0.25;
+      const blueBase = [Math.PI * 0.78, -Math.PI * 0.78];
+      const redBase = [-Math.PI * 0.22, Math.PI * 0.22];
+      let bIdx = 0;
+      let rIdx = 0;
+      for (let i = 0; i < count; i++) {
+        if (players[i].team === 'red') {
+          angles[i] = redBase[rIdx % redBase.length] + shift + (Math.floor(rIdx / 2) * 0.22);
+          rIdx += 1;
+        } else {
+          angles[i] = blueBase[bIdx % blueBase.length] + shift + (Math.floor(bIdx / 2) * 0.22);
+          bIdx += 1;
+        }
+      }
+      return angles;
+    }
+    const offset = (round - 1) * (Math.PI / 4);
+    for (let i = 0; i < count; i++) {
+      angles[i] = offset + (-Math.PI * 0.75) + (i * (Math.PI * 2)) / count;
+    }
+    return angles;
+  }
+
+  function makePlayerState(def, slot, spawnAngle, spawnDist, gameMode) {
     const mountId = MOUNTS[def.mountId] ? def.mountId : MOUNT_IDS[slot % MOUNT_IDS.length];
     const riderId = RIDERS[def.riderId] ? def.riderId : RIDER_IDS[slot % RIDER_IDS.length];
+    const team = gameMode === 'coop' ? (def.team === 'red' ? 'red' : 'blue') : null;
     const x = Math.cos(spawnAngle) * spawnDist;
     const y = Math.sin(spawnAngle) * spawnDist;
     const faceAngle = Math.atan2(-y, -x);
@@ -337,7 +397,8 @@
       slot,
       name: (def.name || RIDERS[riderId].shortName).slice(0, 14),
       isBot: Boolean(def.isBot),
-      color: PLAYER_COLORS[slot % PLAYER_COLORS.length],
+      team,
+      color: team ? TEAMS[team].color : PLAYER_COLORS[slot % PLAYER_COLORS.length],
       riderId,
       mountId,
       score: 0,
@@ -377,6 +438,7 @@
       input: defaultInput(),
       stats: {
         kos: 0,
+        friendlyKills: 0,
         wins: 0,
         slips: 0,
         dodges: 0,
@@ -396,9 +458,15 @@
 
   function createWorld(playerDefs, options) {
     const opts = options || {};
+    const gameMode = opts.gameMode === 'coop' ? 'coop' : 'ffa';
+    const mapId = opts.mapId === 'ice_wall' ? 'ice_wall' : 'normal';
+    const maxRounds = opts.maxRounds || MAX_ROUNDS;
     const world = {
       phase: 'playing', // playing, round_end, match_over
+      gameMode,
+      mapId,
       round: 1,
+      maxRounds,
       time: 0,
       roundTime: 0,
       hitstop: 0,
@@ -406,24 +474,32 @@
       warningRadius: null,
       shrinkIndex: 0,
       suddenDeath: false,
+      walls: createWalls(mapId),
       nextPowerupAt: 7.5,
       powerupSeq: 1,
       powerups: [],
       roundEndTimer: 0,
       roundWinnerId: null,
+      roundWinnerTeam: null,
       matchWinnerId: null,
+      matchWinnerTeam: null,
+      isDraw: false,
+      teamScores: { blue: 0, red: 0 },
       podium: [],
       titles: [],
-      targetScore: opts.targetScore || TARGET_SCORE,
+      targetScore: maxRounds,
       players: [],
       events: []
     };
 
     const count = playerDefs.length;
     const spawnDist = ARENA_CONFIG.initialRadius * 0.56;
+    const normalizedForAngles = playerDefs.map((d) => ({
+      team: gameMode === 'coop' ? (d.team === 'red' ? 'red' : 'blue') : null
+    }));
+    const angles = computeSpawnAngles(normalizedForAngles, gameMode, 1);
     for (let i = 0; i < count; i++) {
-      const a = (-Math.PI * 0.75) + (i * (Math.PI * 2)) / count;
-      world.players.push(makePlayerState(playerDefs[i], i, a, spawnDist));
+      world.players.push(makePlayerState(playerDefs[i], i, angles[i], spawnDist, gameMode));
     }
     return world;
   }
@@ -437,17 +513,19 @@
     world.warningRadius = null;
     world.shrinkIndex = 0;
     world.suddenDeath = false;
+    world.walls = createWalls(world.mapId);
     world.nextPowerupAt = 7.0;
     world.powerups = [];
     world.roundEndTimer = 0;
     world.roundWinnerId = null;
+    world.roundWinnerTeam = null;
 
     const count = world.players.length;
     const spawnDist = ARENA_CONFIG.initialRadius * 0.56;
-    const offset = (world.round - 1) * (Math.PI / 4);
+    const angles = computeSpawnAngles(world.players, world.gameMode, world.round);
     for (let i = 0; i < count; i++) {
       const p = world.players[i];
-      const a = offset + (-Math.PI * 0.75) + (i * (Math.PI * 2)) / count;
+      const a = angles[i];
       p.x = Math.cos(a) * spawnDist;
       p.y = Math.sin(a) * spawnDist;
       p.vx = 0;
@@ -481,7 +559,7 @@
       p.hitFlash = 0;
       p.input = defaultInput();
     }
-    world.events.push({ type: 'round_start', round: world.round });
+    world.events.push({ type: 'round_start', round: world.round, maxRounds: world.maxRounds });
   }
 
   function emit(world, evt) {
@@ -812,31 +890,93 @@
     if (byDodges[0]) {
       titles.push({ title: 'Si Paling Licin', playerId: byDodges[0].id, name: byDodges[0].name, value: `${byDodges[0].stats.dodges}x gocek` });
     }
+    if (world.gameMode === 'coop') {
+      const byFk = players.slice().sort((a, b) => (b.stats.friendlyKills || 0) - (a.stats.friendlyKills || 0));
+      if (byFk[0] && (byFk[0].stats.friendlyKills || 0) > 0) {
+        titles.push({
+          title: 'Pengkhianat Tim',
+          playerId: byFk[0].id,
+          name: byFk[0].name,
+          value: `${byFk[0].stats.friendlyKills}x friendly kill`
+        });
+      }
+    }
     return titles;
   }
 
   function finishMatch(world) {
     world.phase = 'match_over';
-    const sorted = world.players.slice().sort((a, b) => {
-      if (b.score !== a.score) return b.score - a.score;
-      if (b.stats.wins !== a.stats.wins) return b.stats.wins - a.stats.wins;
-      return b.stats.kos - a.stats.kos;
-    });
-    world.matchWinnerId = sorted[0] ? sorted[0].id : null;
-    world.podium = sorted.slice(0, 4).map((p, idx) => ({
-      rank: idx + 1,
-      id: p.id,
-      name: p.name,
-      color: p.color,
-      riderId: p.riderId,
-      mountId: p.mountId,
-      score: p.score,
-      kos: p.stats.kos,
-      slips: p.stats.slips,
-      wins: p.stats.wins
-    }));
+    if (world.gameMode === 'coop') {
+      const blueKos = world.players.filter((p) => p.team === 'blue').reduce((s, p) => s + p.stats.kos, 0);
+      const redKos = world.players.filter((p) => p.team === 'red').reduce((s, p) => s + p.stats.kos, 0);
+      if (world.teamScores.blue > world.teamScores.red) {
+        world.matchWinnerTeam = 'blue';
+      } else if (world.teamScores.red > world.teamScores.blue) {
+        world.matchWinnerTeam = 'red';
+      } else if (blueKos > redKos) {
+        world.matchWinnerTeam = 'blue';
+      } else if (redKos > blueKos) {
+        world.matchWinnerTeam = 'red';
+      } else {
+        world.matchWinnerTeam = 'draw';
+      }
+      world.isDraw = world.matchWinnerTeam === 'draw';
+      const sorted = world.players.slice().sort((a, b) => {
+        if (world.matchWinnerTeam !== 'draw') {
+          const aWin = a.team === world.matchWinnerTeam ? 1 : 0;
+          const bWin = b.team === world.matchWinnerTeam ? 1 : 0;
+          if (bWin !== aWin) return bWin - aWin;
+        }
+        return b.stats.kos - a.stats.kos;
+      });
+      world.matchWinnerId = !world.isDraw && sorted[0] ? sorted[0].id : null;
+      world.podium = sorted.slice(0, 4).map((p) => ({
+        rank: world.isDraw ? 1 : (p.team === world.matchWinnerTeam ? 1 : 2),
+        id: p.id,
+        name: p.name,
+        team: p.team,
+        color: p.color,
+        riderId: p.riderId,
+        mountId: p.mountId,
+        score: world.teamScores[p.team] || 0,
+        kos: p.stats.kos,
+        friendlyKills: p.stats.friendlyKills || 0,
+        slips: p.stats.slips,
+        wins: p.stats.wins
+      }));
+    } else {
+      const sorted = world.players.slice().sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        if (b.stats.kos !== a.stats.kos) return b.stats.kos - a.stats.kos;
+        return a.stats.selfFalls - b.stats.selfFalls;
+      });
+      world.isDraw = sorted.length >= 2
+        && sorted[0].score === sorted[1].score
+        && sorted[0].stats.kos === sorted[1].stats.kos;
+      world.matchWinnerTeam = null;
+      world.matchWinnerId = sorted[0] ? sorted[0].id : null;
+      world.podium = sorted.slice(0, 4).map((p, idx) => ({
+        rank: idx + 1,
+        id: p.id,
+        name: p.name,
+        team: null,
+        color: p.color,
+        riderId: p.riderId,
+        mountId: p.mountId,
+        score: p.score,
+        kos: p.stats.kos,
+        friendlyKills: 0,
+        slips: p.stats.slips,
+        wins: p.stats.wins
+      }));
+    }
     world.titles = computeTitles(world);
-    emit(world, { type: 'match_over', winnerId: world.matchWinnerId });
+    emit(world, {
+      type: 'match_over',
+      winnerId: world.matchWinnerId,
+      winnerTeam: world.matchWinnerTeam,
+      isDraw: world.isDraw
+    });
   }
 
   function stepWorld(world, dtRaw) {
@@ -850,8 +990,7 @@
     if (world.phase === 'round_end') {
       world.roundEndTimer -= dt;
       if (world.roundEndTimer <= 0) {
-        const hasWinner = world.players.some(p => p.score >= world.targetScore);
-        if (hasWinner) {
+        if (world.round >= world.maxRounds) {
           finishMatch(world);
         } else {
           resetRound(world);
@@ -867,6 +1006,14 @@
 
     world.roundTime += dt;
 
+    if (world.walls && world.walls.length) {
+      for (let wi = 0; wi < world.walls.length; wi++) {
+        const w = world.walls[wi];
+        if (w.hitCd > 0) w.hitCd = Math.max(0, w.hitCd - dt);
+        if (w.flash > 0) w.flash = Math.max(0, w.flash - dt);
+      }
+    }
+
     // Shrinking ring schedule
     if (world.shrinkIndex < ARENA_CONFIG.shrinkSchedule.length) {
       const stage = ARENA_CONFIG.shrinkSchedule[world.shrinkIndex];
@@ -881,6 +1028,22 @@
         world.shrinkIndex += 1;
         if (world.radius <= ARENA_CONFIG.minRadius) {
           world.suddenDeath = true;
+          if (world.mapId === 'ice_wall' && world.walls && world.walls.length) {
+            for (let wi = 0; wi < world.walls.length; wi++) {
+              const w = world.walls[wi];
+              if (w.hp > 0) {
+                w.hp = 0;
+                const midAng = -Math.PI + (w.id + 0.5) * ((Math.PI * 2) / WALL_COUNT);
+                emit(world, {
+                  type: 'wall_break',
+                  segId: w.id,
+                  x: Math.cos(midAng) * world.radius,
+                  y: Math.sin(midAng) * world.radius,
+                  angle: midAng
+                });
+              }
+            }
+          }
         }
         emit(world, { type: 'shrink_drop', prevRadius, radius: world.radius, suddenDeath: world.suddenDeath });
       }
@@ -1250,6 +1413,64 @@
       }
     }
 
+    // Ice Wall border collision (mapId === 'ice_wall')
+    if (world.mapId === 'ice_wall' && world.walls && world.walls.length === WALL_COUNT) {
+      for (let i = 0; i < world.players.length; i++) {
+        const p = world.players[i];
+        if (p.state === 'OUT' || p.state === 'FALLING' || p.airTimer > 0 || p.evadeTimer > 0) continue;
+        const m = MOUNTS[p.mountId];
+        const wallLimit = world.radius - m.radius * 0.45;
+        const dist = hypot(p.x, p.y);
+        if (dist >= wallLimit) {
+          const ang = Math.atan2(p.y, p.x);
+          const segIdx = Math.floor(((ang + Math.PI) / (Math.PI * 2)) * WALL_COUNT) & (WALL_COUNT - 1);
+          const seg = world.walls[segIdx];
+          if (seg && seg.hp > 0) {
+            const nx = p.x / (dist || 1);
+            const ny = p.y / (dist || 1);
+            const vOut = p.vx * nx + p.vy * ny;
+            const recentlyHit = Boolean(p.lastHitBy && (world.time - p.lastHitTime <= 2.2));
+            const isForceful = vOut >= 105 || (vOut >= 45 && (recentlyHit || p.state === 'SKIDDING' || p.state === 'DASHING' || p.ballTimer > 0));
+            if (isForceful && seg.hitCd <= 0) {
+              seg.hp -= 1;
+              seg.hitCd = 0.40;
+              seg.flash = 0.25;
+              const tx = -ny;
+              const ty = nx;
+              if (seg.hp >= 1) {
+                p.x = nx * (wallLimit - 2);
+                p.y = ny * (wallLimit - 2);
+                const vTan = (p.vx * tx + p.vy * ty) * 0.78;
+                const bounceSpeed = clamp(Math.abs(vOut) * 0.72, 150, 340);
+                p.vx = tx * vTan - nx * bounceSpeed;
+                p.vy = ty * vTan - ny * bounceSpeed;
+                if (p.state === 'DASHING') {
+                  p.state = 'MOVE';
+                  p.dashHit = true;
+                }
+                emit(world, { type: 'wall_crack', segId: segIdx, x: nx * world.radius, y: ny * world.radius, angle: ang });
+              } else {
+                if (vOut > 0) {
+                  const vTan = p.vx * tx + p.vy * ty;
+                  const thruSpeed = Math.max(vOut * 0.85, recentlyHit ? 190 : vOut * 0.85);
+                  p.vx = tx * vTan + nx * thruSpeed;
+                  p.vy = ty * vTan + ny * thruSpeed;
+                }
+                emit(world, { type: 'wall_break', segId: segIdx, x: nx * world.radius, y: ny * world.radius, angle: ang });
+              }
+            } else {
+              p.x = nx * wallLimit;
+              p.y = ny * wallLimit;
+              if (vOut > 0) {
+                p.vx -= nx * vOut;
+                p.vy -= ny * vOut;
+              }
+            }
+          }
+        }
+      }
+    }
+
     // Check ring-out / fall into icy water
     let aliveCount = 0;
     let lastAlive = null;
@@ -1267,17 +1488,29 @@
           ? getPlayerById(world, p.lastHitBy)
           : null;
         if (recentAttacker) {
-          recentAttacker.score += 1;
-          recentAttacker.stats.kos += 1;
-          emit(world, {
-            type: 'ko',
-            victimId: p.id,
-            victimName: p.name,
-            attackerId: recentAttacker.id,
-            attackerName: recentAttacker.name,
-            x: p.x,
-            y: p.y
-          });
+          if (world.gameMode === 'coop' && recentAttacker.team && recentAttacker.team === p.team) {
+            recentAttacker.stats.friendlyKills += 1;
+            emit(world, {
+              type: 'friendly_ko',
+              victimId: p.id,
+              victimName: p.name,
+              attackerId: recentAttacker.id,
+              attackerName: recentAttacker.name,
+              x: p.x,
+              y: p.y
+            });
+          } else {
+            recentAttacker.stats.kos += 1;
+            emit(world, {
+              type: 'ko',
+              victimId: p.id,
+              victimName: p.name,
+              attackerId: recentAttacker.id,
+              attackerName: recentAttacker.name,
+              x: p.x,
+              y: p.y
+            });
+          }
         } else {
           p.stats.selfFalls += 1;
           emit(world, {
@@ -1297,17 +1530,62 @@
 
     // Check round end
     const fallingCount = world.players.filter(p => p.state === 'FALLING').length;
-    if (aliveCount <= 1 && (world.players.length <= 1 || fallingCount === 0 || aliveCount === 0)) {
+    if (world.gameMode === 'coop') {
+      const aliveTeams = new Set();
+      for (let i = 0; i < world.players.length; i++) {
+        const pl = world.players[i];
+        if (pl.state !== 'OUT' && pl.state !== 'FALLING') {
+          aliveTeams.add(pl.team);
+        }
+      }
+      if (aliveTeams.size <= 1 && (fallingCount === 0 || aliveTeams.size === 0)) {
+        world.phase = 'round_end';
+        world.roundEndTimer = 2.6;
+        if (aliveTeams.size === 1) {
+          const winTeam = Array.from(aliveTeams)[0];
+          world.teamScores[winTeam] += 1;
+          for (let i = 0; i < world.players.length; i++) {
+            const pl = world.players[i];
+            if (pl.team === winTeam) {
+              pl.score = world.teamScores[winTeam];
+              pl.stats.wins += 1;
+            }
+          }
+          world.roundWinnerTeam = winTeam;
+          world.roundWinnerId = null;
+          emit(world, {
+            type: 'round_win',
+            gameMode: 'coop',
+            winnerTeam: winTeam,
+            winnerName: TEAMS[winTeam].name,
+            round: world.round,
+            maxRounds: world.maxRounds,
+            teamScores: { blue: world.teamScores.blue, red: world.teamScores.red }
+          });
+        } else {
+          world.roundWinnerTeam = null;
+          world.roundWinnerId = null;
+          emit(world, { type: 'round_draw', round: world.round, maxRounds: world.maxRounds });
+        }
+      }
+    } else if (aliveCount <= 1 && (world.players.length <= 1 || fallingCount === 0 || aliveCount === 0)) {
       world.phase = 'round_end';
-      world.roundEndTimer = 2.8;
+      world.roundEndTimer = 2.6;
       if (lastAlive) {
-        lastAlive.score += 2;
+        lastAlive.score += 1;
         lastAlive.stats.wins += 1;
         world.roundWinnerId = lastAlive.id;
-        emit(world, { type: 'round_win', winnerId: lastAlive.id, winnerName: lastAlive.name, round: world.round });
+        emit(world, {
+          type: 'round_win',
+          gameMode: 'ffa',
+          winnerId: lastAlive.id,
+          winnerName: lastAlive.name,
+          round: world.round,
+          maxRounds: world.maxRounds
+        });
       } else {
         world.roundWinnerId = null;
-        emit(world, { type: 'round_draw', round: world.round });
+        emit(world, { type: 'round_draw', round: world.round, maxRounds: world.maxRounds });
       }
     }
   }
@@ -1391,27 +1669,27 @@
       if (bot.mountId === 'ayam' && distCenter > world.radius * 0.86) {
         out.skill = true;
       } else if (bot.mountId === 'merak') {
-        const threat = world.players.some(o => o.id !== bot.id && o.state === 'DASHING' && hypot(o.x - bot.x, o.y - bot.y) < 135);
+        const threat = world.players.some(o => isEnemy(world, bot, o) && o.state === 'DASHING' && hypot(o.x - bot.x, o.y - bot.y) < 135);
         if (threat || distCenter > world.radius * 0.84) out.skill = true;
       } else if (bot.mountId === 'kuda_poni' && bot.state === 'SKIDDING' && distCenter > world.radius * 0.72) {
         out.skill = true;
       } else if (bot.mountId === 'domba') {
-        const threat = world.players.some(o => o.id !== bot.id && o.state === 'DASHING' && hypot(o.x - bot.x, o.y - bot.y) < 120);
+        const threat = world.players.some(o => isEnemy(world, bot, o) && o.state === 'DASHING' && hypot(o.x - bot.x, o.y - bot.y) < 120);
         if (threat) out.skill = true;
       } else if (bot.mountId === 'kerbau_mini') {
-        const closeEnemy = world.players.some(o => o.id !== bot.id && o.state !== 'OUT' && o.state !== 'FALLING' && hypot(o.x - bot.x, o.y - bot.y) < 95);
+        const closeEnemy = world.players.some(o => isEnemy(world, bot, o) && o.state !== 'OUT' && o.state !== 'FALLING' && hypot(o.x - bot.x, o.y - bot.y) < 95);
         if (closeEnemy) out.skill = true;
       } else if (bot.mountId === 'panda') {
-        const closeEnemy = world.players.some(o => o.id !== bot.id && o.state !== 'OUT' && o.state !== 'FALLING' && hypot(o.x - bot.x, o.y - bot.y) < 105);
+        const closeEnemy = world.players.some(o => isEnemy(world, bot, o) && o.state !== 'OUT' && o.state !== 'FALLING' && hypot(o.x - bot.x, o.y - bot.y) < 105);
         if (closeEnemy) out.skill = true;
       } else if (bot.mountId === 'harimau') {
-        const closeEnemy = world.players.some(o => o.id !== bot.id && o.state !== 'OUT' && o.state !== 'FALLING' && hypot(o.x - bot.x, o.y - bot.y) < 140);
+        const closeEnemy = world.players.some(o => isEnemy(world, bot, o) && o.state !== 'OUT' && o.state !== 'FALLING' && hypot(o.x - bot.x, o.y - bot.y) < 140);
         if (closeEnemy) out.skill = true;
       } else if (bot.mountId === 'kangguru') {
         const fx = Math.cos(bot.angle);
         const fy = Math.sin(bot.angle);
         const inFront = world.players.some(o => {
-          if (o.id === bot.id || o.state === 'OUT' || o.state === 'FALLING') return false;
+          if (!isEnemy(world, bot, o) || o.state === 'OUT' || o.state === 'FALLING') return false;
           const dx = o.x - bot.x;
           const dy = o.y - bot.y;
           const d = hypot(dx, dy);
@@ -1443,7 +1721,7 @@
       let bestScore = -9999;
       for (let i = 0; i < world.players.length; i++) {
         const o = world.players[i];
-        if (o.id === bot.id || o.state === 'FALLING' || o.state === 'OUT') continue;
+        if (!isEnemy(world, bot, o) || o.state === 'FALLING' || o.state === 'OUT') continue;
         const d = hypot(o.x - bot.x, o.y - bot.y);
         const edgeBonus = hypot(o.x, o.y) * 0.65;
         const skidBonus = o.state === 'SKIDDING' || o.roarStunTimer > 0 ? 95 : 0;
@@ -1494,15 +1772,23 @@
   function serializeWorld(world) {
     return {
       phase: world.phase,
+      gameMode: world.gameMode,
+      mapId: world.mapId,
       round: world.round,
+      maxRounds: world.maxRounds,
       time: Number(world.time.toFixed(2)),
       roundTime: Number(world.roundTime.toFixed(2)),
       radius: Number(world.radius.toFixed(1)),
       warningRadius: world.warningRadius,
       suddenDeath: world.suddenDeath,
       targetScore: world.targetScore,
+      teamScores: { blue: world.teamScores.blue, red: world.teamScores.red },
       roundWinnerId: world.roundWinnerId,
+      roundWinnerTeam: world.roundWinnerTeam,
       matchWinnerId: world.matchWinnerId,
+      matchWinnerTeam: world.matchWinnerTeam,
+      isDraw: Boolean(world.isDraw),
+      walls: (world.walls || []).map(w => ({ id: w.id, hp: w.hp, flash: Number(w.flash.toFixed(2)) })),
       podium: world.podium,
       titles: world.titles,
       powerups: world.powerups.map(pu => ({ id: pu.id, kind: pu.kind, x: Math.round(pu.x), y: Math.round(pu.y), radius: pu.radius })),
@@ -1511,6 +1797,7 @@
         slot: p.slot,
         name: p.name,
         isBot: p.isBot,
+        team: p.team || null,
         color: p.color,
         riderId: p.riderId,
         mountId: p.mountId,
@@ -1539,8 +1826,13 @@
   }
 
   return {
+    MAX_ROUNDS,
     TARGET_SCORE,
     MAX_PLAYERS,
+    WALL_COUNT,
+    GAME_MODES,
+    MAPS,
+    TEAMS,
     PLAYER_COLORS,
     RIDERS,
     MOUNTS,

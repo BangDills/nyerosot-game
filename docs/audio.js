@@ -177,6 +177,19 @@
     tone(540, 660, 0.055, 'triangle', 0.08, 0);
   }
 
+  function playIceCrack() {
+    tone(1400, 620, 0.08, 'triangle', 0.16, 0);
+    tone(920, 420, 0.10, 'sawtooth', 0.09, 0.03);
+    noiseBurst(0.09, 3200, 0.14);
+  }
+
+  function playIceBreak() {
+    noiseBurst(0.26, 2600, 0.20);
+    tone(1200, 280, 0.18, 'sawtooth', 0.14, 0);
+    tone(1850, 760, 0.12, 'triangle', 0.12, 0.04);
+    tone(1450, 520, 0.14, 'sine', 0.10, 0.09);
+  }
+
   root.SoundFX = {
     unlock,
     setMuted,
@@ -191,6 +204,8 @@
     playPowerup,
     playWarn,
     playWin,
-    playClick
+    playClick,
+    playIceCrack,
+    playIceBreak
   };
 })(window);

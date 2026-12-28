@@ -29,6 +29,8 @@ app.get('/api/rooms', (_req, res) => {
       hostName: (host && host.name) || 'Host',
       playerCount: room.members.size,
       maxPlayers: GameCore.MAX_PLAYERS,
+      gameMode: room.gameMode === 'coop' ? 'coop' : 'ffa',
+      mapId: room.mapId === 'ice_wall' ? 'ice_wall' : 'normal',
       status: room.world && room.world.phase !== 'match_over' ? 'playing' : 'lobby',
       updatedAt: room.lastActiveAt || Date.now()
     });
@@ -88,6 +90,35 @@ function broadcastRoom(room, payload) {
   }
 }
 
+function normalizeGameMode(raw) {
+  return raw === 'coop' ? 'coop' : 'ffa';
+}
+
+function normalizeMapId(raw) {
+  return raw === 'ice_wall' ? 'ice_wall' : 'normal';
+}
+
+function pickAutoTeam(membersMap) {
+  let blueCount = 0;
+  for (const m of membersMap.values()) {
+    if (m.team !== 'red') blueCount += 1;
+  }
+  return blueCount < 2 ? 'blue' : 'red';
+}
+
+function rebalanceTeams(membersMap) {
+  let blueCount = 0;
+  let redCount = 0;
+  for (const m of membersMap.values()) {
+    let t = m.team === 'red' ? 'red' : 'blue';
+    if (t === 'blue' && blueCount >= 2) t = 'red';
+    else if (t === 'red' && redCount >= 2) t = 'blue';
+    m.team = t;
+    if (t === 'blue') blueCount += 1;
+    else redCount += 1;
+  }
+}
+
 function serializeLobby(room) {
   const members = Array.from(room.members.values()).map((m, idx) => ({
     id: m.id,
@@ -95,6 +126,7 @@ function serializeLobby(room) {
     name: m.name,
     riderId: m.riderId,
     mountId: m.mountId,
+    team: m.team === 'red' ? 'red' : 'blue',
     ready: Boolean(m.ready),
     isHost: m.id === room.hostId,
     isBot: false
@@ -105,12 +137,15 @@ function serializeLobby(room) {
     roomName: room.roomName || '',
     hostId: room.hostId,
     fillBots: room.fillBots,
+    gameMode: normalizeGameMode(room.gameMode),
+    mapId: normalizeMapId(room.mapId),
     status: room.world ? 'playing' : 'lobby',
     members
   };
 }
 
 function buildPlayerDefs(room) {
+  const mode = normalizeGameMode(room.gameMode);
   const defs = [];
   const usedRiders = new Set();
   const usedMounts = new Set();
@@ -123,6 +158,7 @@ function buildPlayerDefs(room) {
       name: m.name,
       riderId: m.riderId,
       mountId: m.mountId,
+      team: mode === 'coop' ? (m.team === 'red' ? 'red' : 'blue') : null,
       isBot: false
     });
   }
@@ -131,18 +167,46 @@ function buildPlayerDefs(room) {
     const availRiders = GameCore.RIDER_IDS.filter(id => !usedRiders.has(id));
     const availMounts = GameCore.MOUNT_IDS.filter(id => !usedMounts.has(id));
     let botIdx = 0;
-    while (defs.length < GameCore.MAX_PLAYERS) {
-      const rId = availRiders.length ? availRiders.shift() : GameCore.RIDER_IDS[defs.length % GameCore.RIDER_IDS.length];
-      const mId = availMounts.length ? availMounts.shift() : GameCore.MOUNT_IDS[defs.length % GameCore.MOUNT_IDS.length];
-      defs.push({
-        id: `bot_${botIdx + 1}`,
-        name: BOT_NAMES[botIdx % BOT_NAMES.length],
-        riderId: rId,
-        mountId: mId,
-        isBot: true
-      });
-      botIdx += 1;
+    if (mode === 'coop') {
+      const counts = { blue: 0, red: 0 };
+      for (const d of defs) counts[d.team === 'red' ? 'red' : 'blue'] += 1;
+      for (const teamId of ['blue', 'red']) {
+        while (counts[teamId] < 2) {
+          const rId = availRiders.length ? availRiders.shift() : GameCore.RIDER_IDS[defs.length % GameCore.RIDER_IDS.length];
+          const mId = availMounts.length ? availMounts.shift() : GameCore.MOUNT_IDS[defs.length % GameCore.MOUNT_IDS.length];
+          defs.push({
+            id: `bot_${botIdx + 1}`,
+            name: BOT_NAMES[botIdx % BOT_NAMES.length],
+            riderId: rId,
+            mountId: mId,
+            team: teamId,
+            isBot: true
+          });
+          counts[teamId] += 1;
+          botIdx += 1;
+        }
+      }
+    } else {
+      while (defs.length < GameCore.MAX_PLAYERS) {
+        const rId = availRiders.length ? availRiders.shift() : GameCore.RIDER_IDS[defs.length % GameCore.RIDER_IDS.length];
+        const mId = availMounts.length ? availMounts.shift() : GameCore.MOUNT_IDS[defs.length % GameCore.MOUNT_IDS.length];
+        defs.push({
+          id: `bot_${botIdx + 1}`,
+          name: BOT_NAMES[botIdx % BOT_NAMES.length],
+          riderId: rId,
+          mountId: mId,
+          team: null,
+          isBot: true
+        });
+        botIdx += 1;
+      }
     }
+  }
+
+  if (mode === 'coop') {
+    const hasBlue = defs.some(d => d.team === 'blue');
+    const hasRed = defs.some(d => d.team === 'red');
+    if (!hasBlue || !hasRed) return null;
   }
   return defs;
 }
@@ -156,11 +220,18 @@ function stopRoomLoop(room) {
 
 function startMatch(room) {
   const defs = buildPlayerDefs(room);
+  if (!defs) {
+    return 'coop_teams';
+  }
   if (defs.length < 2) {
     return false;
   }
   stopRoomLoop(room);
-  room.world = GameCore.createWorld(defs);
+  room.world = GameCore.createWorld(defs, {
+    gameMode: normalizeGameMode(room.gameMode),
+    mapId: normalizeMapId(room.mapId),
+    maxRounds: GameCore.MAX_ROUNDS
+  });
   room.lastActiveAt = Date.now();
   room.lastTickAt = Date.now();
   broadcastRoom(room, {
@@ -285,6 +356,8 @@ wss.on('connection', (ws) => {
         roomName,
         hostId: client.id,
         fillBots: true,
+        gameMode: normalizeGameMode(msg.gameMode),
+        mapId: normalizeMapId(msg.mapId),
         members: new Map(),
         world: null,
         interval: null,
@@ -297,6 +370,7 @@ wss.on('connection', (ws) => {
         name,
         riderId,
         mountId,
+        team: 'blue',
         ready: false,
         input: GameCore.defaultInput()
       });
@@ -336,6 +410,7 @@ wss.on('connection', (ws) => {
         name,
         riderId,
         mountId,
+        team: pickAutoTeam(room.members),
         ready: false,
         input: GameCore.defaultInput()
       });
@@ -371,6 +446,36 @@ wss.on('connection', (ws) => {
       return;
     }
 
+    if (msg.type === 'update_room_settings') {
+      if (room.hostId !== client.id) return;
+      if (msg.gameMode !== undefined) {
+        room.gameMode = normalizeGameMode(msg.gameMode);
+        if (room.gameMode === 'coop') rebalanceTeams(room.members);
+      }
+      if (msg.mapId !== undefined) {
+        room.mapId = normalizeMapId(msg.mapId);
+      }
+      broadcastRoom(room, serializeLobby(room));
+      return;
+    }
+
+    if (msg.type === 'set_team') {
+      const target = (msg.targetId && room.hostId === client.id && room.members.get(msg.targetId)) || member;
+      const nextTeam = msg.team === 'red' ? 'red' : 'blue';
+      let count = 0;
+      for (const m of room.members.values()) {
+        if (m.id !== target.id && (m.team === 'red' ? 'red' : 'blue') === nextTeam) count += 1;
+      }
+      if (count >= 2) {
+        sendJson(ws, { type: 'error', message: 'Tim tersebut sudah penuh (maks 2 pemain).' });
+        return;
+      }
+      target.team = nextTeam;
+      target.ready = false;
+      broadcastRoom(room, serializeLobby(room));
+      return;
+    }
+
     if (msg.type === 'toggle_bots') {
       if (room.hostId !== client.id) return;
       room.fillBots = Boolean(msg.fillBots);
@@ -386,7 +491,9 @@ wss.on('connection', (ws) => {
         return;
       }
       const ok = startMatch(room);
-      if (!ok) {
+      if (ok === 'coop_teams') {
+        sendJson(ws, { type: 'error', message: 'Mode 2v2 butuh minimal 1 pemain di Tim Biru & Tim Merah (aktifkan Bot AI atau pindah tim).' });
+      } else if (!ok) {
         sendJson(ws, { type: 'error', message: 'Minimal butuh 2 pemain (atau aktifkan Bot AI).' });
       }
       return;
@@ -394,7 +501,10 @@ wss.on('connection', (ws) => {
 
     if (msg.type === 'rematch') {
       if (room.hostId !== client.id) return;
-      startMatch(room);
+      const ok = startMatch(room);
+      if (ok === 'coop_teams') {
+        sendJson(ws, { type: 'error', message: 'Mode 2v2 butuh minimal 1 pemain di Tim Biru & Tim Merah (aktifkan Bot AI atau pindah tim).' });
+      }
       return;
     }
 

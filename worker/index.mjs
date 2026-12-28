@@ -64,7 +64,37 @@ function corsJson(data, status = 200) {
   });
 }
 
-function buildPlayerDefs(membersMap, fillBots) {
+function normalizeGameMode(raw) {
+  return raw === 'coop' ? 'coop' : 'ffa';
+}
+
+function normalizeMapId(raw) {
+  return raw === 'ice_wall' ? 'ice_wall' : 'normal';
+}
+
+function pickAutoTeam(membersMap) {
+  let blueCount = 0;
+  for (const m of membersMap.values()) {
+    if (m.team !== 'red') blueCount += 1;
+  }
+  return blueCount < 2 ? 'blue' : 'red';
+}
+
+function rebalanceTeams(membersMap) {
+  let blueCount = 0;
+  let redCount = 0;
+  for (const m of membersMap.values()) {
+    let t = m.team === 'red' ? 'red' : 'blue';
+    if (t === 'blue' && blueCount >= 2) t = 'red';
+    else if (t === 'red' && redCount >= 2) t = 'blue';
+    m.team = t;
+    if (t === 'blue') blueCount += 1;
+    else redCount += 1;
+  }
+}
+
+function buildPlayerDefs(membersMap, fillBots, gameMode) {
+  const mode = normalizeGameMode(gameMode);
   const defs = [];
   const usedRiders = new Set();
   const usedMounts = new Set();
@@ -77,6 +107,7 @@ function buildPlayerDefs(membersMap, fillBots) {
       name: m.name,
       riderId: m.riderId,
       mountId: m.mountId,
+      team: mode === 'coop' ? (m.team === 'red' ? 'red' : 'blue') : null,
       isBot: false
     });
   }
@@ -85,17 +116,49 @@ function buildPlayerDefs(membersMap, fillBots) {
     const availRiders = GC.RIDER_IDS.filter((id) => !usedRiders.has(id));
     const availMounts = GC.MOUNT_IDS.filter((id) => !usedMounts.has(id));
     let botIdx = 0;
-    while (defs.length < GC.MAX_PLAYERS) {
-      const rId = availRiders.length ? availRiders.shift() : GC.RIDER_IDS[defs.length % GC.RIDER_IDS.length];
-      const mId = availMounts.length ? availMounts.shift() : GC.MOUNT_IDS[defs.length % GC.MOUNT_IDS.length];
-      defs.push({
-        id: `bot_${botIdx + 1}`,
-        name: BOT_NAMES[botIdx % BOT_NAMES.length],
-        riderId: rId,
-        mountId: mId,
-        isBot: true
-      });
-      botIdx += 1;
+    if (mode === 'coop') {
+      const counts = { blue: 0, red: 0 };
+      for (const d of defs) {
+        counts[d.team === 'red' ? 'red' : 'blue'] += 1;
+      }
+      for (const teamId of ['blue', 'red']) {
+        while (counts[teamId] < 2) {
+          const rId = availRiders.length ? availRiders.shift() : GC.RIDER_IDS[defs.length % GC.RIDER_IDS.length];
+          const mId = availMounts.length ? availMounts.shift() : GC.MOUNT_IDS[defs.length % GC.MOUNT_IDS.length];
+          defs.push({
+            id: `bot_${botIdx + 1}`,
+            name: BOT_NAMES[botIdx % BOT_NAMES.length],
+            riderId: rId,
+            mountId: mId,
+            team: teamId,
+            isBot: true
+          });
+          counts[teamId] += 1;
+          botIdx += 1;
+        }
+      }
+    } else {
+      while (defs.length < GC.MAX_PLAYERS) {
+        const rId = availRiders.length ? availRiders.shift() : GC.RIDER_IDS[defs.length % GC.RIDER_IDS.length];
+        const mId = availMounts.length ? availMounts.shift() : GC.MOUNT_IDS[defs.length % GC.MOUNT_IDS.length];
+        defs.push({
+          id: `bot_${botIdx + 1}`,
+          name: BOT_NAMES[botIdx % BOT_NAMES.length],
+          riderId: rId,
+          mountId: mId,
+          team: null,
+          isBot: true
+        });
+        botIdx += 1;
+      }
+    }
+  }
+
+  if (mode === 'coop') {
+    const hasBlue = defs.some((d) => d.team === 'blue');
+    const hasRed = defs.some((d) => d.team === 'red');
+    if (!hasBlue || !hasRed) {
+      return null;
     }
   }
   return defs;
@@ -248,6 +311,8 @@ export class GameRoom extends DurableObject {
           hostName: sanitizeName(body.hostName, 'Host'),
           playerCount,
           maxPlayers: Number(body.maxPlayers) || GC.MAX_PLAYERS,
+          gameMode: normalizeGameMode(body.gameMode),
+          mapId: normalizeMapId(body.mapId),
           status: body.status === 'playing' ? 'playing' : 'lobby',
           updatedAt: Number(body.updatedAt) || Date.now()
         };
@@ -317,6 +382,8 @@ export class GameRoom extends DurableObject {
           hostName: (host && host.name) || 'Host',
           playerCount: this.members.size,
           maxPlayers: GC.MAX_PLAYERS,
+          gameMode: normalizeGameMode(this.meta.gameMode),
+          mapId: normalizeMapId(this.meta.mapId),
           status: this.world && this.world.phase !== 'match_over' ? 'playing' : 'lobby',
           updatedAt: Date.now()
         })
@@ -349,6 +416,7 @@ export class GameRoom extends DurableObject {
         name: att.name,
         riderId: GC.RIDERS[att.riderId] ? att.riderId : 'bocah',
         mountId: GC.MOUNTS[att.mountId] ? att.mountId : 'domba',
+        team: att.team === 'red' ? 'red' : 'blue',
         ready: Boolean(att.ready),
         slotOrder: att.slotOrder || 0,
         input: GC.defaultInput()
@@ -381,6 +449,7 @@ export class GameRoom extends DurableObject {
       name: m.name,
       riderId: m.riderId,
       mountId: m.mountId,
+      team: m.team === 'red' ? 'red' : 'blue',
       ready: Boolean(m.ready),
       isHost: Boolean(this.meta && m.id === this.meta.hostId),
       isBot: false
@@ -391,6 +460,8 @@ export class GameRoom extends DurableObject {
       roomName: this.meta ? (this.meta.roomName || '') : '',
       hostId: this.meta ? this.meta.hostId : null,
       fillBots: this.meta ? Boolean(this.meta.fillBots) : true,
+      gameMode: this.meta ? normalizeGameMode(this.meta.gameMode) : 'ffa',
+      mapId: this.meta ? normalizeMapId(this.meta.mapId) : 'normal',
       status: this.world ? 'playing' : 'lobby',
       members: list
     };
@@ -434,13 +505,18 @@ export class GameRoom extends DurableObject {
 
   startMatch() {
     if (!this.meta) return false;
-    const defs = buildPlayerDefs(this.members, this.meta.fillBots);
+    const gameMode = normalizeGameMode(this.meta.gameMode);
+    const mapId = normalizeMapId(this.meta.mapId);
+    const defs = buildPlayerDefs(this.members, this.meta.fillBots, gameMode);
+    if (!defs) {
+      return 'coop_teams';
+    }
     if (defs.length < 2) {
       return false;
     }
 
     this.stopLoop();
-    this.world = GC.createWorld(defs);
+    this.world = GC.createWorld(defs, { gameMode, mapId, maxRounds: GC.MAX_ROUNDS });
     this.lastTickAt = Date.now();
 
     this.broadcast({
@@ -589,6 +665,8 @@ export class GameRoom extends DurableObject {
         roomName,
         hostId: att.id,
         fillBots: true,
+        gameMode: normalizeGameMode(msg.gameMode),
+        mapId: normalizeMapId(msg.mapId),
         created: Date.now()
       };
       await this.ctx.storage.put('meta', this.meta);
@@ -601,6 +679,7 @@ export class GameRoom extends DurableObject {
         name,
         riderId,
         mountId,
+        team: 'blue',
         ready: false,
         slotOrder: this.slotCounter
       };
@@ -612,6 +691,7 @@ export class GameRoom extends DurableObject {
         name,
         riderId,
         mountId,
+        team: 'blue',
         ready: false,
         slotOrder: this.slotCounter,
         input: GC.defaultInput()
@@ -646,6 +726,7 @@ export class GameRoom extends DurableObject {
       const riderId = GC.RIDERS[msg.riderId] ? msg.riderId : fallbackRider;
       const mountId = GC.MOUNTS[msg.mountId] ? msg.mountId : GC.MOUNT_IDS[this.members.size % GC.MOUNT_IDS.length];
       const name = sanitizeName(msg.name, GC.RIDERS[riderId].shortName);
+      const team = pickAutoTeam(this.members);
       this.slotCounter += 1;
 
       const newAtt = {
@@ -656,6 +737,7 @@ export class GameRoom extends DurableObject {
         name,
         riderId,
         mountId,
+        team,
         ready: false,
         slotOrder: this.slotCounter
       };
@@ -667,6 +749,7 @@ export class GameRoom extends DurableObject {
         name,
         riderId,
         mountId,
+        team,
         ready: false,
         slotOrder: this.slotCounter,
         input: GC.defaultInput()
@@ -697,6 +780,7 @@ export class GameRoom extends DurableObject {
         name: member.name,
         riderId: member.riderId,
         mountId: member.mountId,
+        team: member.team || 'blue',
         ready: member.ready
       });
       if (this.meta.hostId === att.id && member.name !== prevName) {
@@ -716,6 +800,48 @@ export class GameRoom extends DurableObject {
       return;
     }
 
+    if (msg.type === 'update_room_settings') {
+      if (this.meta.hostId !== att.id) return;
+      if (msg.gameMode !== undefined) {
+        this.meta.gameMode = normalizeGameMode(msg.gameMode);
+        if (this.meta.gameMode === 'coop') {
+          rebalanceTeams(this.members);
+          for (const m of this.members.values()) {
+            const mAtt = m.ws.deserializeAttachment();
+            if (mAtt) m.ws.serializeAttachment({ ...mAtt, team: m.team });
+          }
+        }
+      }
+      if (msg.mapId !== undefined) {
+        this.meta.mapId = normalizeMapId(msg.mapId);
+      }
+      await this.ctx.storage.put('meta', this.meta);
+      await this.syncDirectory();
+      this.broadcast(this.serializeLobby());
+      return;
+    }
+
+    if (msg.type === 'set_team') {
+      const target = (msg.targetId && this.meta.hostId === att.id && this.members.get(msg.targetId)) || member;
+      const nextTeam = msg.team === 'red' ? 'red' : 'blue';
+      let count = 0;
+      for (const m of this.members.values()) {
+        if (m.id !== target.id && (m.team === 'red' ? 'red' : 'blue') === nextTeam) count += 1;
+      }
+      if (count >= 2) {
+        sendJson(ws, { type: 'error', message: 'Tim tersebut sudah penuh (maks 2 pemain).' });
+        return;
+      }
+      target.team = nextTeam;
+      target.ready = false;
+      const tAtt = target.ws.deserializeAttachment();
+      if (tAtt) {
+        target.ws.serializeAttachment({ ...tAtt, team: nextTeam, ready: false });
+      }
+      this.broadcast(this.serializeLobby());
+      return;
+    }
+
     if (msg.type === 'toggle_bots') {
       if (this.meta.hostId !== att.id) return;
       this.meta.fillBots = Boolean(msg.fillBots);
@@ -731,6 +857,10 @@ export class GameRoom extends DurableObject {
         return;
       }
       const ok = this.startMatch();
+      if (ok === 'coop_teams') {
+        sendJson(ws, { type: 'error', message: 'Mode 2v2 butuh minimal 1 pemain di Tim Biru & Tim Merah (aktifkan Bot AI atau pindah tim).' });
+        return;
+      }
       if (!ok) {
         sendJson(ws, { type: 'error', message: 'Minimal butuh 2 pemain (atau aktifkan Bot AI).' });
         return;
@@ -742,6 +872,10 @@ export class GameRoom extends DurableObject {
     if (msg.type === 'rematch') {
       if (this.meta.hostId !== att.id) return;
       const ok = this.startMatch();
+      if (ok === 'coop_teams') {
+        sendJson(ws, { type: 'error', message: 'Mode 2v2 butuh minimal 1 pemain di Tim Biru & Tim Merah (aktifkan Bot AI atau pindah tim).' });
+        return;
+      }
       if (ok) await this.syncDirectory();
       return;
     }

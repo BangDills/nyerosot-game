@@ -68,6 +68,8 @@
     let roomCode = '';
     let tries = 0;
     let fillBots = true;
+    let gameMode = profile.gameMode === 'coop' ? 'coop' : 'ffa';
+    let mapId = profile.mapId === 'ice_wall' ? 'ice_wall' : 'normal';
     let world = null;
     let tickInterval = null;
     let heartbeatInterval = null;
@@ -77,6 +79,27 @@
 
     const hostId = 'p_host';
 
+    function pickAutoTeam() {
+      let blueCount = 0;
+      for (const m of members.values()) {
+        if (m.team !== 'red') blueCount += 1;
+      }
+      return blueCount < 2 ? 'blue' : 'red';
+    }
+
+    function rebalanceTeams() {
+      let blueCount = 0;
+      let redCount = 0;
+      for (const m of members.values()) {
+        let t = m.team === 'red' ? 'red' : 'blue';
+        if (t === 'blue' && blueCount >= 2) t = 'red';
+        else if (t === 'red' && redCount >= 2) t = 'blue';
+        m.team = t;
+        if (t === 'blue') blueCount += 1;
+        else redCount += 1;
+      }
+    }
+
     function serializeLobby() {
       const list = Array.from(members.values()).map((m, idx) => ({
         id: m.id,
@@ -84,6 +107,7 @@
         name: m.name,
         riderId: m.riderId,
         mountId: m.mountId,
+        team: m.team === 'red' ? 'red' : 'blue',
         ready: Boolean(m.ready),
         isHost: m.id === hostId,
         isBot: false
@@ -94,6 +118,8 @@
         roomName: profile.roomName || '',
         hostId,
         fillBots,
+        gameMode,
+        mapId,
         status: world ? 'playing' : 'lobby',
         members: list
       };
@@ -138,6 +164,7 @@
           name: m.name,
           riderId: m.riderId,
           mountId: m.mountId,
+          team: gameMode === 'coop' ? (m.team === 'red' ? 'red' : 'blue') : null,
           isBot: false
         });
       }
@@ -146,24 +173,58 @@
         const availRiders = GC.RIDER_IDS.filter((id) => !usedRiders.has(id));
         const availMounts = GC.MOUNT_IDS.filter((id) => !usedMounts.has(id));
         let botIdx = 0;
-        while (defs.length < GC.MAX_PLAYERS) {
-          const rId = availRiders.length ? availRiders.shift() : GC.RIDER_IDS[defs.length % GC.RIDER_IDS.length];
-          const mId = availMounts.length ? availMounts.shift() : GC.MOUNT_IDS[defs.length % GC.MOUNT_IDS.length];
-          defs.push({
-            id: `bot_${botIdx + 1}`,
-            name: BOT_NAMES[botIdx % BOT_NAMES.length],
-            riderId: rId,
-            mountId: mId,
-            isBot: true
-          });
-          botIdx += 1;
+        if (gameMode === 'coop') {
+          const counts = { blue: 0, red: 0 };
+          for (const d of defs) counts[d.team === 'red' ? 'red' : 'blue'] += 1;
+          for (const teamId of ['blue', 'red']) {
+            while (counts[teamId] < 2) {
+              const rId = availRiders.length ? availRiders.shift() : GC.RIDER_IDS[defs.length % GC.RIDER_IDS.length];
+              const mId = availMounts.length ? availMounts.shift() : GC.MOUNT_IDS[defs.length % GC.MOUNT_IDS.length];
+              defs.push({
+                id: `bot_${botIdx + 1}`,
+                name: BOT_NAMES[botIdx % BOT_NAMES.length],
+                riderId: rId,
+                mountId: mId,
+                team: teamId,
+                isBot: true
+              });
+              counts[teamId] += 1;
+              botIdx += 1;
+            }
+          }
+        } else {
+          while (defs.length < GC.MAX_PLAYERS) {
+            const rId = availRiders.length ? availRiders.shift() : GC.RIDER_IDS[defs.length % GC.RIDER_IDS.length];
+            const mId = availMounts.length ? availMounts.shift() : GC.MOUNT_IDS[defs.length % GC.MOUNT_IDS.length];
+            defs.push({
+              id: `bot_${botIdx + 1}`,
+              name: BOT_NAMES[botIdx % BOT_NAMES.length],
+              riderId: rId,
+              mountId: mId,
+              team: null,
+              isBot: true
+            });
+            botIdx += 1;
+          }
         }
+      }
+
+      if (gameMode === 'coop') {
+        const hasBlue = defs.some((d) => d.team === 'blue');
+        const hasRed = defs.some((d) => d.team === 'red');
+        if (!hasBlue || !hasRed) return null;
       }
       return defs;
     }
 
     function startMatch() {
       const defs = buildPlayerDefs();
+      if (!defs) {
+        if (handlers && handlers.onMessage) {
+          handlers.onMessage({ type: 'error', message: 'Mode 2v2 butuh minimal 1 pemain di Tim Biru & Tim Merah (aktifkan Bot AI atau pindah tim).' });
+        }
+        return false;
+      }
       if (defs.length < 2) {
         if (handlers && handlers.onMessage) {
           handlers.onMessage({ type: 'error', message: 'Minimal butuh 2 pemain (atau aktifkan Bot AI).' });
@@ -171,7 +232,7 @@
         return false;
       }
       stopLoop();
-      world = GC.createWorld(defs);
+      world = GC.createWorld(defs, { gameMode, mapId, maxRounds: GC.MAX_ROUNDS });
       lastTickAt = Date.now();
       broadcast({
         type: 'match_start',
@@ -278,6 +339,7 @@
             name,
             riderId,
             mountId,
+            team: pickAutoTeam(),
             ready: false,
             conn,
             input: GC.defaultInput()
@@ -304,6 +366,19 @@
         } else if (msg.type === 'set_ready') {
           member.ready = Boolean(msg.ready);
           broadcast(serializeLobby());
+        } else if (msg.type === 'set_team') {
+          const nextTeam = msg.team === 'red' ? 'red' : 'blue';
+          let count = 0;
+          for (const m of members.values()) {
+            if (m.id !== member.id && (m.team === 'red' ? 'red' : 'blue') === nextTeam) count += 1;
+          }
+          if (count < 2) {
+            member.team = nextTeam;
+            member.ready = false;
+            broadcast(serializeLobby());
+          } else {
+            safeSend(conn, { type: 'error', message: 'Tim tersebut sudah penuh (maks 2 pemain).' });
+          }
         } else if (msg.type === 'input') {
           applyInputToMember(member, msg);
         } else if (msg.type === 'leave_room') {
@@ -337,6 +412,7 @@
           name,
           riderId,
           mountId,
+          team: 'blue',
           ready: false,
           conn: null,
           input: GC.defaultInput()
@@ -398,6 +474,30 @@
       } else if (msg.type === 'set_ready' && hostMember) {
         hostMember.ready = Boolean(msg.ready);
         broadcast(serializeLobby());
+      } else if (msg.type === 'update_room_settings') {
+        if (msg.gameMode !== undefined) {
+          gameMode = msg.gameMode === 'coop' ? 'coop' : 'ffa';
+          if (gameMode === 'coop') rebalanceTeams();
+        }
+        if (msg.mapId !== undefined) {
+          mapId = msg.mapId === 'ice_wall' ? 'ice_wall' : 'normal';
+        }
+        broadcast(serializeLobby());
+      } else if (msg.type === 'set_team') {
+        const target = (msg.targetId && members.get(msg.targetId)) || hostMember;
+        if (!target) return;
+        const nextTeam = msg.team === 'red' ? 'red' : 'blue';
+        let count = 0;
+        for (const m of members.values()) {
+          if (m.id !== target.id && (m.team === 'red' ? 'red' : 'blue') === nextTeam) count += 1;
+        }
+        if (count < 2) {
+          target.team = nextTeam;
+          target.ready = false;
+          broadcast(serializeLobby());
+        } else if (handlers && handlers.onMessage) {
+          handlers.onMessage({ type: 'error', message: 'Tim tersebut sudah penuh (maks 2 pemain).' });
+        }
       } else if (msg.type === 'toggle_bots') {
         fillBots = Boolean(msg.fillBots);
         broadcast(serializeLobby());

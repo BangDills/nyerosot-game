@@ -88,6 +88,8 @@
     myId: 'p_local',
     hostId: 'p_local',
     fillBots: true,
+    gameMode: 'ffa', // 'ffa' | 'coop'
+    mapId: 'normal', // 'normal' | 'ice_wall'
     members: [],
     net: null,
     connecting: false,
@@ -299,11 +301,13 @@
       const disabled = isPlaying || isFull;
       const btnText = isPlaying ? 'Main' : isFull ? 'Penuh' : 'Gabung';
       const btnClass = disabled ? 'btn btn-sm' : 'btn btn-success btn-sm';
+      const modeTag = rm.gameMode === 'coop' ? '2v2' : 'FFA';
+      const mapTag = rm.mapId === 'ice_wall' ? '🧱 Tembok Es' : '🧊 Normal';
       return `
         <div class="room-item${isPlaying ? ' playing' : ''}">
           <div class="room-item-info">
             <div class="room-item-name">${escapeHtml(rm.roomName || ('Room ' + rm.hostName))}</div>
-            <div class="room-item-sub">★ ${escapeHtml(rm.hostName || 'Host')} • Kode ${escapeHtml(rm.code)}</div>
+            <div class="room-item-sub">★ ${escapeHtml(rm.hostName || 'Host')} • ${modeTag} • ${mapTag} • ${escapeHtml(rm.code)}</div>
           </div>
           <div class="room-item-right">
             <span class="room-cap-pill">${rm.playerCount}/${rm.maxPlayers || 4}</span>
@@ -323,6 +327,23 @@
     });
   }
 
+  function syncModeMapButtons() {
+    const isCoop = state.gameMode === 'coop';
+    const isIce = state.mapId === 'ice_wall';
+    const toggleActive = (id, active) => {
+      const el = $(id);
+      if (el) el.classList.toggle('active', Boolean(active));
+    };
+    toggleActive('mp-mode-ffa', !isCoop);
+    toggleActive('mp-mode-coop', isCoop);
+    toggleActive('mp-map-normal', !isIce);
+    toggleActive('mp-map-ice', isIce);
+    toggleActive('btn-mode-ffa', !isCoop);
+    toggleActive('btn-mode-coop', isCoop);
+    toggleActive('btn-map-normal', !isIce);
+    toggleActive('btn-map-ice', isIce);
+  }
+
   // --- PORTRAIT HERO PROFILE LOBBY (2-STEP) ---
   function starsText(count) {
     const n = Math.max(1, Math.min(5, count || 4));
@@ -333,9 +354,9 @@
     const holder = $('preview-pair-holder');
     if (!holder) return;
     if (state.selectStep === 'rider') {
-      holder.innerHTML = `<div style="width:128px;height:138px;">${SL.renderRiderSvg(state.riderId, state.previewPose, 'w-full-h-full')}</div>`;
+      holder.innerHTML = `<div style="width:120px;height:128px;">${SL.renderRiderSvg(state.riderId, state.previewPose, 'w-full-h-full')}</div>`;
     } else {
-      holder.innerHTML = SL.renderCompositeHtml(state.riderId, state.mountId, state.previewPose, 108);
+      holder.innerHTML = SL.renderCompositeHtml(state.riderId, state.mountId, state.previewPose, 100);
     }
   }
 
@@ -343,6 +364,7 @@
     const isOnline = state.mode === 'online';
     const isHost = !isOnline || state.hostId === state.myId;
     const isStep1 = state.selectStep === 'rider';
+    const isCoop = state.gameMode === 'coop';
 
     const r = GC.RIDERS[state.riderId];
     const m = GC.MOUNTS[state.mountId];
@@ -415,6 +437,20 @@
     $('picker-rider-panel').classList.toggle('hidden', !isStep1);
     $('picker-mount-panel').classList.toggle('hidden', isStep1);
 
+    // Match Mode & Map bar (Step 2, Solo or Online)
+    const matchBar = $('lobby-match-bar');
+    if (matchBar) {
+      matchBar.classList.toggle('hidden', isStep1);
+      syncModeMapButtons();
+      const lockSettings = isOnline && !isHost;
+      ['btn-mode-ffa', 'btn-mode-coop', 'btn-map-normal', 'btn-map-ice'].forEach((id) => {
+        if ($(id)) $(id).disabled = lockSettings;
+      });
+      if ($('coop-ff-note')) {
+        $('coop-ff-note').classList.toggle('hidden', isStep1 || !isCoop);
+      }
+    }
+
     if (isStep1) {
       $('rider-pick-grid').innerHTML = GC.RIDER_IDS.map((id) => {
         const item = GC.RIDERS[id];
@@ -465,37 +501,99 @@
     slotsWrap.classList.toggle('hidden', !isOnline);
     if (isOnline) {
       const slots = [];
-      for (const mem of state.members) {
-        const mInfo = GC.MOUNTS[mem.mountId];
-        slots.push({
-          color: GC.PLAYER_COLORS[mem.slot % 4],
-          label: `${mem.name}${mem.isHost ? ' ★' : ''}`,
-          sub: mInfo ? mInfo.name : '',
-          badgeClass: mem.ready ? 'ready-pill is-ready' : 'ready-pill',
-          badgeText: mem.ready ? 'SIAP ✓' : 'Pilih...'
-        });
-      }
-      if (state.fillBots) {
-        let bIdx = 1;
-        while (slots.length < 4) {
+      if (isCoop) {
+        const blueHumans = state.members.filter((x) => x.team !== 'red');
+        const redHumans = state.members.filter((x) => x.team === 'red');
+        const pushTeamMember = (mem, teamId) => {
+          const canSwap = mem.id === state.myId || isHost;
           slots.push({
-            color: GC.PLAYER_COLORS[slots.length % 4],
-            label: `Bot ${bIdx++}`,
-            sub: 'AI',
-            badgeClass: 'ready-pill is-bot',
-            badgeText: 'BOT'
+            team: teamId,
+            color: teamId === 'red' ? '#E11D48' : '#0284C7',
+            label: `${mem.name}${mem.isHost ? ' ★' : ''}`,
+            badgeClass: mem.ready ? 'ready-pill is-ready' : 'ready-pill',
+            badgeText: mem.ready ? 'SIAP ✓' : 'Pilih...',
+            swapId: mem.id,
+            canSwap
+          });
+        };
+        let bIdx = 1;
+        const fillTeamBots = (arr, teamId) => {
+          for (const mem of arr) pushTeamMember(mem, teamId);
+          if (state.fillBots) {
+            let count = arr.length;
+            while (count < 2) {
+              slots.push({
+                team: teamId,
+                color: teamId === 'red' ? '#E11D48' : '#0284C7',
+                label: `Bot ${bIdx++}`,
+                badgeClass: 'ready-pill is-bot',
+                badgeText: 'BOT',
+                swapId: null,
+                canSwap: false
+              });
+              count += 1;
+            }
+          }
+        };
+        fillTeamBots(blueHumans, 'blue');
+        fillTeamBots(redHumans, 'red');
+      } else {
+        for (const mem of state.members) {
+          slots.push({
+            team: null,
+            color: GC.PLAYER_COLORS[mem.slot % 4],
+            label: `${mem.name}${mem.isHost ? ' ★' : ''}`,
+            badgeClass: mem.ready ? 'ready-pill is-ready' : 'ready-pill',
+            badgeText: mem.ready ? 'SIAP ✓' : 'Pilih...',
+            swapId: null,
+            canSwap: false
           });
         }
+        if (state.fillBots) {
+          let bIdx = 1;
+          while (slots.length < 4) {
+            slots.push({
+              team: null,
+              color: GC.PLAYER_COLORS[slots.length % 4],
+              label: `Bot ${bIdx++}`,
+              badgeClass: 'ready-pill is-bot',
+              badgeText: 'BOT',
+              swapId: null,
+              canSwap: false
+            });
+          }
+        }
       }
-      $('lobby-slots').innerHTML = slots.map((s) => `
-        <div class="slot-chip">
-          <div class="slot-left">
-            <span class="slot-dot" style="background:${s.color}"></span>
-            <span class="slot-text">${escapeHtml(s.label)}</span>
+
+      $('lobby-slots').innerHTML = slots.map((s) => {
+        const teamClass = s.team ? ` team-${s.team}` : '';
+        const teamBtn = s.team && s.swapId
+          ? `<button type="button" class="team-swap-btn ${s.team}" data-swap-id="${escapeHtml(s.swapId)}" data-next-team="${s.team === 'blue' ? 'red' : 'blue'}"${s.canSwap ? '' : ' disabled'}>${s.team === 'blue' ? 'BIRU⇄' : 'MERAH⇄'}</button>`
+          : '';
+        return `
+          <div class="slot-chip${teamClass}">
+            <div class="slot-left">
+              <span class="slot-dot" style="background:${s.color}"></span>
+              <span class="slot-text">${escapeHtml(s.label)}</span>
+            </div>
+            ${teamBtn}
+            <span class="${s.badgeClass}">${s.badgeText}</span>
           </div>
-          <span class="${s.badgeClass}">${s.badgeText}</span>
-        </div>
-      `).join('');
+        `;
+      }).join('');
+
+      $('lobby-slots').querySelectorAll('[data-swap-id]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (state.mode !== 'online' || !state.net) return;
+          SFX.unlock();
+          SFX.playClick();
+          state.net.send({
+            type: 'set_team',
+            targetId: btn.dataset.swapId,
+            team: btn.dataset.nextTeam
+          });
+        });
+      });
 
       $('bot-fill-row').classList.toggle('hidden', isStep1 || !isHost);
       $('toggle-bots').checked = state.fillBots;
@@ -655,6 +753,8 @@
       state.roomName = msg.roomName || '';
       state.hostId = msg.hostId;
       state.fillBots = Boolean(msg.fillBots);
+      state.gameMode = msg.gameMode === 'coop' ? 'coop' : 'ffa';
+      state.mapId = msg.mapId === 'ice_wall' ? 'ice_wall' : 'normal';
       state.members = msg.members || [];
       if (state.screen === 'game' || state.screen === 'podium') {
         state.selectStep = 'mount';
@@ -766,7 +866,9 @@
       name: state.name,
       roomName: roomNameRaw || '',
       riderId: state.riderId,
-      mountId: state.mountId
+      mountId: state.mountId,
+      gameMode: state.gameMode,
+      mapId: state.mapId
     };
     if (useP2P) {
       if (!window.P2PNet || !window.P2PNet.isAvailable()) {
@@ -794,7 +896,9 @@
         name: profile.name,
         roomName: profile.roomName,
         riderId: profile.riderId,
-        mountId: profile.mountId
+        mountId: profile.mountId,
+        gameMode: profile.gameMode,
+        mapId: profile.mapId
       });
     });
   }
@@ -838,6 +942,7 @@
     state.mode = 'solo';
     state.myId = 'p_local';
     state.hostId = 'p_local';
+    const isCoop = state.gameMode === 'coop';
 
     const usedRiders = new Set([state.riderId]);
     const usedMounts = new Set([state.mountId]);
@@ -851,6 +956,7 @@
         name: state.name || GC.RIDERS[state.riderId].shortName,
         riderId: state.riderId,
         mountId: state.mountId,
+        team: isCoop ? 'blue' : null,
         isBot: false
       }
     ];
@@ -860,12 +966,17 @@
         name: botNames[i],
         riderId: availRiders[i % availRiders.length],
         mountId: availMounts[i % availMounts.length],
+        team: isCoop ? (i === 0 ? 'blue' : 'red') : null,
         isBot: true
       });
     }
 
     resetVisualEffects();
-    state.localWorld = GC.createWorld(defs);
+    state.localWorld = GC.createWorld(defs, {
+      gameMode: state.gameMode,
+      mapId: state.mapId,
+      maxRounds: GC.MAX_ROUNDS
+    });
     state.renderState = GC.serializeWorld(state.localWorld);
     showScreen('game');
   }
@@ -946,16 +1057,47 @@
     } else if (evt.type === 'stun') {
       addFloatText(evt.x, evt.y - 56, 'STUN!', '#FACC15', 1.15);
       addParticles(evt.x, evt.y - 16, 10, '#FDE047', 50, 140, 4.5);
+    } else if (evt.type === 'wall_crack') {
+      SFX.playIceCrack();
+      state.shakeTimer = 0.12;
+      state.shakeMag = 5;
+      addParticles(evt.x, evt.y, 12, '#BAE6FD', 60, 190, 5);
+      addFloatText(evt.x, evt.y - 34, 'RETAK!', '#BAE6FD', 1.12);
+    } else if (evt.type === 'wall_break') {
+      SFX.playIceBreak();
+      state.shakeTimer = 0.22;
+      state.shakeMag = 10;
+      addParticles(evt.x, evt.y, 24, '#E0F2FE', 80, 260, 6);
+      const baseAng = typeof evt.angle === 'number' ? evt.angle : Math.atan2(evt.y, evt.x);
+      for (let i = 0; i < 5; i++) {
+        const a = baseAng + (Math.random() - 0.5) * 0.65;
+        state.fallingIce.push({
+          x: evt.x,
+          y: evt.y,
+          vx: Math.cos(a) * (70 + Math.random() * 90),
+          vy: Math.sin(a) * (70 + Math.random() * 90),
+          rot: Math.random() * Math.PI,
+          size: 12 + Math.random() * 14,
+          life: 0.9
+        });
+      }
+      addFloatText(evt.x, evt.y - 38, 'HANCUR! 💥', '#38BDF8', 1.25);
     } else if (evt.type === 'powerup_pick') {
       SFX.playPowerup();
       addFloatText(evt.x, evt.y - 40, evt.kind === 'chili' ? 'CABAI! +POWER' : 'ANTI-SELIP!', evt.kind === 'chili' ? '#FB923C' : '#38BDF8', 1.05);
       addParticles(evt.x, evt.y, 14, evt.kind === 'chili' ? '#F97316' : '#38BDF8', 70, 180, 5);
+    } else if (evt.type === 'friendly_ko') {
+      SFX.playSplash();
+      state.shakeTimer = 0.20;
+      state.shakeMag = 8;
+      addParticles(evt.x, evt.y, 22, '#FDA4AF', 70, 230, 6);
+      addFloatText(evt.x, evt.y - 36, 'FRIENDLY KILL! 💀', '#FB7185', 1.18);
     } else if (evt.type === 'ko') {
       SFX.playSplash();
       state.shakeTimer = 0.18;
       state.shakeMag = 7;
       addParticles(evt.x, evt.y, 20, '#E0F2FE', 60, 220, 6);
-      addFloatText(evt.x, evt.y - 34, `CEBUR! +1 ${evt.attackerName}`, '#FFE066', 1.08);
+      addFloatText(evt.x, evt.y - 34, `CEBUR! (${evt.attackerName})`, '#FFE066', 1.05);
     } else if (evt.type === 'self_fall') {
       SFX.playSplash();
       addParticles(evt.x, evt.y, 18, '#E0F2FE', 50, 190, 5.5);
@@ -987,18 +1129,25 @@
       }
     } else if (evt.type === 'round_win') {
       SFX.playWin();
-      $('round-title').textContent = `${evt.winnerName} Menang Ronde ${evt.round}!`;
-      $('round-subtitle').textContent = '+2 Poin Bertahan Terakhir';
+      const maxR = evt.maxRounds || 5;
+      $('round-title').textContent = `${evt.winnerName} Menang Ronde ${evt.round}/${maxR}!`;
+      if (evt.gameMode === 'coop' && evt.teamScores) {
+        $('round-subtitle').textContent = `Skor Tim: Biru ${evt.teamScores.blue} - ${evt.teamScores.red} Merah`;
+      } else {
+        $('round-subtitle').textContent = '+1 Poin Ronde';
+      }
       $('round-overlay').classList.remove('hidden');
     } else if (evt.type === 'round_draw') {
-      $('round-title').textContent = `Ronde ${evt.round} Seri!`;
+      const maxR = evt.maxRounds || 5;
+      $('round-title').textContent = `Ronde ${evt.round}/${maxR} Seri!`;
       $('round-subtitle').textContent = 'Semua tercebur bareng!';
       $('round-overlay').classList.remove('hidden');
     } else if (evt.type === 'round_start') {
+      const maxR = evt.maxRounds || 5;
       $('round-overlay').classList.add('hidden');
       state.smoothPos = {};
       state.skidMarks = [];
-      state.alertText = `RONDE ${evt.round}!`;
+      state.alertText = `RONDE ${evt.round}/${maxR}!`;
       state.alertTimer = 1.6;
     } else if (evt.type === 'match_over') {
       SFX.playWin();
@@ -1010,27 +1159,60 @@
   function openPodium(worldState) {
     showScreen('podium');
     const podium = worldState.podium || [];
-    const winner = podium[0];
-    $('podium-winner-sub').textContent = winner ? `${winner.name} (${winner.score} Poin) menguasai arena es!` : 'Pertandingan selesai!';
+    const maxR = worldState.maxRounds || 5;
+    const isCoop = worldState.gameMode === 'coop';
+    const podiumEl = $('podium-grid');
 
-    // Display 2nd, 1st, 3rd classic order
-    const ordered = [podium[1], podium[0], podium[2]].filter(Boolean);
-    $('podium-grid').innerHTML = ordered.map((pl) => `
-      <div class="podium-col rank-${pl.rank}">
-        <div style="font-size:12px;font-weight:900;color:#0F172A;">${pl.name}</div>
-        <div>${SL.renderCompositeHtml(pl.riderId, pl.mountId, pl.rank === 1 ? 'normal' : 'panic', pl.rank === 1 ? 82 : 68)}</div>
-        <div class="podium-base">
-          <div>#${pl.rank}</div>
-          <div style="font-size:12px;">${pl.score} Poin</div>
+    if (isCoop) {
+      const ts = worldState.teamScores || { blue: 0, red: 0 };
+      if (worldState.matchWinnerTeam === 'blue') {
+        $('podium-winner-sub').textContent = `TIM BIRU JUARA! (${ts.blue} - ${ts.red})`;
+      } else if (worldState.matchWinnerTeam === 'red') {
+        $('podium-winner-sub').textContent = `TIM MERAH JUARA! (${ts.red} - ${ts.blue})`;
+      } else {
+        $('podium-winner-sub').textContent = `HASIL SERI! (Biru ${ts.blue} - ${ts.red} Merah)`;
+      }
+      podiumEl.className = 'podium-grid podium-grid-4';
+      podiumEl.innerHTML = podium.map((pl) => `
+        <div class="podium-col rank-${pl.rank}">
+          <span class="podium-team-tag ${pl.team === 'red' ? 'red' : 'blue'}">${pl.team === 'red' ? 'TIM MERAH' : 'TIM BIRU'}</span>
+          <div style="font-size:12px;font-weight:900;color:#0F172A;">${escapeHtml(pl.name)}</div>
+          <div>${SL.renderCompositeHtml(pl.riderId, pl.mountId, pl.rank === 1 ? 'normal' : 'panic', 64)}</div>
+          <div class="podium-base" style="height:56px;">
+            <div>${pl.rank === 1 ? '🏆 #1' : '#2'}</div>
+            <div style="font-size:11px;">${pl.score} Ronde • ${pl.kos} KO</div>
+          </div>
         </div>
-      </div>
-    `).join('');
+      `).join('');
+    } else {
+      const winner = podium[0];
+      if (worldState.isDraw && winner) {
+        $('podium-winner-sub').textContent = `SERI! ${winner.score}/${maxR} Ronde — mantap semua!`;
+      } else {
+        $('podium-winner-sub').textContent = winner
+          ? `${winner.name} (${winner.score}/${maxR} Ronde) menguasai arena es!`
+          : 'Pertandingan selesai!';
+      }
+      podiumEl.className = 'podium-grid';
+      // Display 2nd, 1st, 3rd classic order
+      const ordered = [podium[1], podium[0], podium[2]].filter(Boolean);
+      podiumEl.innerHTML = ordered.map((pl) => `
+        <div class="podium-col rank-${pl.rank}">
+          <div style="font-size:12px;font-weight:900;color:#0F172A;">${escapeHtml(pl.name)}</div>
+          <div>${SL.renderCompositeHtml(pl.riderId, pl.mountId, pl.rank === 1 ? 'normal' : 'panic', pl.rank === 1 ? 82 : 68)}</div>
+          <div class="podium-base">
+            <div>#${pl.rank}</div>
+            <div style="font-size:12px;">${pl.score} Ronde</div>
+          </div>
+        </div>
+      `).join('');
+    }
 
     const titles = worldState.titles || [];
     $('podium-titles').innerHTML = titles.map((t) => `
       <div class="title-row">
-        <span class="title-name">🏅 ${t.title}</span>
-        <span>${t.name} (${t.value})</span>
+        <span class="title-name">🏅 ${escapeHtml(t.title)}</span>
+        <span>${escapeHtml(t.name)} (${escapeHtml(t.value)})</span>
       </div>
     `).join('');
 
@@ -1472,12 +1654,28 @@
     const ws = state.renderState;
     if (!ws) return;
 
-    const scoreHtml = ws.players.map((p) => `
-      <span class="score-pill${p.state === 'OUT' ? ' out' : ''}">
-        <span class="dot" style="background:${p.color}"></span>
-        <span>${p.score}/${ws.targetScore}</span>
-      </span>
-    `).join('');
+    const roundHtml = `<span class="round-pill">R${ws.round || 1}/${ws.maxRounds || 5}</span>`;
+    let scoreHtml = '';
+    if (ws.gameMode === 'coop') {
+      const ts = ws.teamScores || { blue: 0, red: 0 };
+      const blueDots = ws.players
+        .filter((p) => p.team !== 'red')
+        .map((p) => `<span class="tdot blue${p.state === 'OUT' || p.state === 'FALLING' ? ' out' : ''}"></span>`)
+        .join('');
+      const redDots = ws.players
+        .filter((p) => p.team === 'red')
+        .map((p) => `<span class="tdot red${p.state === 'OUT' || p.state === 'FALLING' ? ' out' : ''}"></span>`)
+        .join('');
+      scoreHtml = `${roundHtml}<span class="team-score-pill"><span class="team-alive-dots">${blueDots}</span><span style="color:#38BDF8;">${ts.blue}</span><span style="opacity:0.6;">–</span><span style="color:#FB7185;">${ts.red}</span><span class="team-alive-dots">${redDots}</span></span>`;
+    } else {
+      const pills = ws.players.map((p) => `
+        <span class="score-pill${p.state === 'OUT' ? ' out' : ''}">
+          <span class="dot" style="background:${p.color}"></span>
+          <span>${p.score}</span>
+        </span>
+      `).join('');
+      scoreHtml = `${roundHtml}${pills}`;
+    }
     if (scoreHtml !== state.lastScoreHtml) {
       state.lastScoreHtml = scoreHtml;
       $('hud-scores').innerHTML = scoreHtml;
@@ -1653,6 +1851,71 @@
     ctx.arc(0, 0, r, 0, Math.PI * 2);
     ctx.stroke();
 
+    // Breakable 3D Ice Wall Border (mapId === 'ice_wall')
+    if (ws.mapId === 'ice_wall' && Array.isArray(ws.walls)) {
+      const wallCount = GC.WALL_COUNT || 8;
+      const segArc = (Math.PI * 2) / wallCount;
+      const pad = 0.04;
+      const rIn = r - 4;
+      const rOut = r + 13;
+      const rMid = (rIn + rOut) / 2;
+
+      const traceSeg = (a0, a1, ox, oy) => {
+        ctx.beginPath();
+        ctx.arc(ox, oy, rOut, a0, a1);
+        ctx.arc(ox, oy, rIn, a1, a0, true);
+        ctx.closePath();
+      };
+
+      for (const w of ws.walls) {
+        if (!w || w.hp <= 0) continue;
+        const a0 = -Math.PI + w.id * segArc + pad;
+        const a1 = -Math.PI + (w.id + 1) * segArc - pad;
+
+        // 3D underside rim
+        ctx.fillStyle = '#0369A1';
+        traceSeg(a0, a1, 0, 6);
+        ctx.fill();
+
+        // Top glossy ice wall block
+        const isCracked = w.hp === 1;
+        ctx.fillStyle = w.flash > 0 ? '#FEF08A' : (isCracked ? '#BAE6FD' : '#E0F2FE');
+        ctx.strokeStyle = '#0F3E64';
+        ctx.lineWidth = 3;
+        traceSeg(a0, a1, 0, 0);
+        ctx.fill();
+        ctx.stroke();
+
+        if (!isCracked) {
+          // Crisp specular highlight arc on intact walls
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+          ctx.lineWidth = 3;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.arc(0, 0, rMid + 1.5, a0 + 0.08, a1 - 0.08);
+          ctx.stroke();
+        } else {
+          // Unmistakable jagged crack zig-zags on cracked walls (1 hit left)
+          const aMid = (a0 + a1) / 2;
+          ctx.strokeStyle = '#0C4A6E';
+          ctx.lineWidth = 2.6;
+          ctx.lineJoin = 'round';
+          ctx.lineCap = 'round';
+          const drawCrack = (angC, spread) => {
+            ctx.beginPath();
+            ctx.moveTo(Math.cos(angC - spread * 0.6) * (rIn + 1), Math.sin(angC - spread * 0.6) * (rIn + 1));
+            ctx.lineTo(Math.cos(angC + spread * 0.3) * rMid, Math.sin(angC + spread * 0.3) * rMid);
+            ctx.lineTo(Math.cos(angC - spread * 0.25) * (rMid + 3), Math.sin(angC - spread * 0.25) * (rMid + 3));
+            ctx.lineTo(Math.cos(angC + spread * 0.5) * (rOut - 1), Math.sin(angC + spread * 0.5) * (rOut - 1));
+            ctx.stroke();
+          };
+          drawCrack(aMid, 0.08);
+          drawCrack(a0 + segArc * 0.26, 0.06);
+          drawCrack(a1 - segArc * 0.26, -0.06);
+        }
+      }
+    }
+
     // Shockwaves
     for (const sw of state.shockwaves) {
       ctx.save();
@@ -1767,8 +2030,46 @@
       SFX.unlock();
       SFX.playClick();
       clearAllStatuses();
+      syncModeMapButtons();
       showScreen('mp');
     });
+
+    const applyModeChoice = (nextMode, isHub) => {
+      SFX.unlock();
+      SFX.playClick();
+      if (!isHub && state.mode === 'online') {
+        if (state.hostId === state.myId && state.net) {
+          state.net.send({ type: 'update_room_settings', gameMode: nextMode });
+        }
+        return;
+      }
+      state.gameMode = nextMode === 'coop' ? 'coop' : 'ffa';
+      syncModeMapButtons();
+      if (state.screen === 'lobby') renderLobby();
+    };
+
+    const applyMapChoice = (nextMap, isHub) => {
+      SFX.unlock();
+      SFX.playClick();
+      if (!isHub && state.mode === 'online') {
+        if (state.hostId === state.myId && state.net) {
+          state.net.send({ type: 'update_room_settings', mapId: nextMap });
+        }
+        return;
+      }
+      state.mapId = nextMap === 'ice_wall' ? 'ice_wall' : 'normal';
+      syncModeMapButtons();
+      if (state.screen === 'lobby') renderLobby();
+    };
+
+    if ($('mp-mode-ffa')) $('mp-mode-ffa').addEventListener('click', () => applyModeChoice('ffa', true));
+    if ($('mp-mode-coop')) $('mp-mode-coop').addEventListener('click', () => applyModeChoice('coop', true));
+    if ($('mp-map-normal')) $('mp-map-normal').addEventListener('click', () => applyMapChoice('normal', true));
+    if ($('mp-map-ice')) $('mp-map-ice').addEventListener('click', () => applyMapChoice('ice_wall', true));
+    if ($('btn-mode-ffa')) $('btn-mode-ffa').addEventListener('click', () => applyModeChoice('ffa', false));
+    if ($('btn-mode-coop')) $('btn-mode-coop').addEventListener('click', () => applyModeChoice('coop', false));
+    if ($('btn-map-normal')) $('btn-map-normal').addEventListener('click', () => applyMapChoice('normal', false));
+    if ($('btn-map-ice')) $('btn-map-ice').addEventListener('click', () => applyMapChoice('ice_wall', false));
 
     $('btn-mp-back').addEventListener('click', () => {
       SFX.playClick();

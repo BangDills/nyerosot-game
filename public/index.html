@@ -14,7 +14,7 @@
       <div class="hero-parade" id="home-parade"></div>
       <div class="logo-wrap">
         <h1 class="game-title">NYEROSOT!</h1>
-        <p class="game-subtitle">8 hewan, 32 kombinasi — dorong lawan sampai cebur! <span style="opacity:0.7;">(v2.0)</span></p>
+        <p class="game-subtitle">8 hewan, 32 kombinasi — 5 ronde seru! <span style="opacity:0.7;">(v2.1)</span></p>
       </div>
 
       <label class="field-label" for="player-name">1. Nama Panggilan</label>
@@ -48,6 +48,16 @@
         <div class="mp-create-row">
           <input id="room-name-input" class="text-input text-input-compact" type="text" maxlength="22" placeholder="Nama room (opsional)" />
           <button id="btn-create-room" type="button" class="btn btn-primary btn-sm mp-create-btn">+ Buat</button>
+        </div>
+        <div class="mp-preset-row">
+          <div class="seg-group" aria-label="Mode Permainan">
+            <button id="mp-mode-ffa" type="button" class="seg-btn active">FFA</button>
+            <button id="mp-mode-coop" type="button" class="seg-btn">2v2 Co-op</button>
+          </div>
+          <div class="seg-group" aria-label="Pilihan Map">
+            <button id="mp-map-normal" type="button" class="seg-btn active">🧊 Normal</button>
+            <button id="mp-map-ice" type="button" class="seg-btn">🧱 Tembok Es</button>
+          </div>
         </div>
       </div>
 
@@ -120,6 +130,21 @@
 
       <div id="picker-mount-panel" class="roster-panel hidden">
         <div id="mount-pick-grid" class="mount-grid-8"></div>
+      </div>
+
+      <!-- Mode & Map Selector (Step 2, Host controls in Online mode) -->
+      <div id="lobby-match-bar" class="match-settings-bar hidden">
+        <div class="match-settings-row">
+          <div class="seg-group" aria-label="Mode Pertandingan">
+            <button id="btn-mode-ffa" type="button" class="seg-btn active">FFA</button>
+            <button id="btn-mode-coop" type="button" class="seg-btn">2v2 Co-op</button>
+          </div>
+          <div class="seg-group" aria-label="Pilihan Arena">
+            <button id="btn-map-normal" type="button" class="seg-btn active">🧊 Normal</button>
+            <button id="btn-map-ice" type="button" class="seg-btn">🧱 Tembok Es</button>
+          </div>
+        </div>
+        <div id="coop-ff-note" class="coop-note hidden">Co-op 2v2 • Friendly Kill AKTIF! Tap tim untuk pindah • 5 Ronde</div>
       </div>
 
       <!-- Multiplayer Room Roster + Ready Indicators (Online only) -->
