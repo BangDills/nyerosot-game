@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>NYEROSOT! — Arena Dorong Licin 4 Pemain</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%2338BDF8' stroke='%230F3E64' stroke-width='4'/%3E%3Ctext x='32' y='41' text-anchor='middle' font-size='28' font-weight='900' fill='%23FFE066' stroke='%231E293B' stroke-width='2'%3E!%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <!-- HOME SCREEN -->
+  <section id="screen-home" class="screen">
+    <div class="card">
+      <div class="hero-parade" id="home-parade"></div>
+      <div class="logo-wrap">
+        <h1 class="game-title">NYEROSOT!</h1>
+        <p class="game-subtitle">Dorong lawan sampai cebur — awas meleset malah nyerosot sendiri! <span style="opacity:0.65;">(v1.4)</span></p>
+      </div>
+
+      <label class="field-label" for="player-name">Nama Panggilan</label>
+      <input id="player-name" class="text-input" type="text" maxlength="14" placeholder="Misal: Udin" />
+
+      <div style="margin-top:14px; display:flex; flex-direction:column; gap:9px;">
+        <button id="btn-solo" type="button" class="btn btn-primary btn-block">Main Solo (vs 3 Bot)</button>
+        <button id="btn-create-room" type="button" class="btn btn-info btn-block">Buat Room (4 Pemain)</button>
+      </div>
+
+      <div class="divider">ATAU GABUNG PAKAI KODE</div>
+
+      <div class="join-row">
+        <input id="join-code" class="text-input" type="text" maxlength="4" placeholder="ABCD" />
+        <button id="btn-join-room" type="button" class="btn btn-success">Gabung</button>
+      </div>
+
+      <div id="home-status" class="status-banner hidden"></div>
+    </div>
+  </section>
+
+  <!-- LOBBY & SELECTOR -->
+  <section id="screen-lobby" class="screen hidden">
+    <div class="card card-wide">
+      <div class="lobby-header">
+        <button id="btn-lobby-back" type="button" class="btn btn-sm">← Kembali</button>
+        <span id="lobby-mode-badge" class="room-badge">SOLO vs 3 BOT</span>
+      </div>
+
+      <!-- Live Preview -->
+      <div id="preview-stage" class="preview-stage" title="Ketuk untuk tes animasi & suara">
+        <span id="preview-combo-tag" class="preview-name-tag">Bocah + Domba</span>
+        <span class="preview-tap-hint">Ketuk!</span>
+        <div class="preview-floe">
+          <div id="preview-pair-holder" class="preview-pair-holder"></div>
+        </div>
+      </div>
+
+      <!-- Tabs -->
+      <div class="tab-row">
+        <button id="tab-rider" type="button" class="tab-btn active">1. Karakter</button>
+        <button id="tab-mount" type="button" class="tab-btn">2. Hewan (Mount)</button>
+      </div>
+
+      <div id="picker-rider-panel">
+        <div id="rider-pick-grid" class="pick-grid"></div>
+        <div id="rider-pick-info" class="stat-panel"></div>
+      </div>
+
+      <div id="picker-mount-panel" class="hidden">
+        <div id="mount-pick-grid" class="pick-grid"></div>
+        <div id="mount-pick-info" class="stat-panel"></div>
+      </div>
+
+      <!-- 4 Slots -->
+      <div id="lobby-slots" class="slots-row"></div>
+
+      <div class="lobby-actions">
+        <div id="bot-fill-row" class="bot-toggle hidden">
+          <span>Isi slot kosong dengan Bot AI</span>
+          <input id="toggle-bots" type="checkbox" checked style="width:18px;height:18px;" />
+        </div>
+        <button id="btn-copy-link" type="button" class="btn btn-info btn-sm btn-block hidden">Salin Link Room</button>
+        <button id="btn-start-game" type="button" class="btn btn-primary btn-block">Mulai Main!</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- GAME ARENA -->
+  <section id="screen-game" class="screen hidden">
+    <canvas id="game-canvas"></canvas>
+
+    <div class="game-hud-top">
+      <div id="hud-scores" class="score-bar"></div>
+      <div class="hud-right">
+        <div id="hud-timer" class="timer-pill">00:00</div>
+        <button id="btn-mute" type="button" class="icon-btn" aria-label="Suara">🔊</button>
+        <button id="btn-exit-game" type="button" class="icon-btn" aria-label="Keluar">✕</button>
+      </div>
+    </div>
+
+    <div id="alert-banner" class="alert-banner hidden">Es luar retak!</div>
+
+    <!-- Semi-transparent Dual-Thumb Controls -->
+    <div class="touch-layer">
+      <div id="joy-zone" class="joy-zone">
+        <div id="joy-base" class="joy-base">
+          <div id="joy-knob" class="joy-knob"></div>
+        </div>
+        <span class="ctrl-caption">MOVE</span>
+      </div>
+
+      <div class="action-zone">
+        <div id="btn-skill" role="button" class="btn-skill" aria-label="Skill">
+          <span id="btn-skill-label">SKILL</span>
+        </div>
+        <div id="btn-push" role="button" class="btn-push" aria-label="Dorong">
+          <span class="btn-push-title">DORONG</span>
+          <span class="btn-push-sub">Tap / Tahan</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="pc-hint">PC: WASD/Panah • Spasi (Tahan/Lepas Dorong) • Shift/E (Skill)</div>
+
+    <div id="round-overlay" class="round-overlay hidden">
+      <div class="round-card">
+        <h2 id="round-title">Ronde 1 Selesai!</h2>
+        <p id="round-subtitle">Lanjut ronde berikutnya...</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- PODIUM SCREEN -->
+  <section id="screen-podium" class="screen hidden">
+    <div class="card">
+      <div class="logo-wrap" style="margin-bottom:6px;">
+        <h2 class="game-title" style="font-size:32px;">JUARA!</h2>
+        <p id="podium-winner-sub" class="game-subtitle">Pemenang arena licin</p>
+      </div>
+
+      <div id="podium-grid" class="podium-grid"></div>
+      <div id="podium-titles" class="titles-list"></div>
+
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        <button id="btn-rematch" type="button" class="btn btn-primary btn-block">Main Lagi</button>
+        <button id="btn-change-loadout" type="button" class="btn btn-info btn-block">Ganti Karakter / Hewan</button>
+      </div>
+    </div>
+  </section>
+
+  <script src="./shared/game-core.js"></script>
+  <script src="./sprites.js"></script>
+  <script src="./audio.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

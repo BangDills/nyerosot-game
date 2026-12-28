@@ -1,0 +1,13 @@
+{
+  "name": "nyerosot-game",
+  "version": "1.0.0",
+  "private": true,
+  "description": "NYEROSOT! — Arena knockback multiplayer 4 pemain lantai licin berbasis browser mobile.",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "ws": "^8.18.0"
+  }
+}
