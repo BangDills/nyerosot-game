@@ -5,7 +5,7 @@
   const SL = window.SpriteLib;
   const SFX = window.SoundFX;
 
-  const isStandalone = Boolean(window.STANDALONE_OFFLINE) || /(^|\.)github\.io$/i.test(location.hostname) || location.protocol === 'file:';
+  const useP2P = Boolean(window.STANDALONE_OFFLINE) || /(^|\.)github\.io$/i.test(location.hostname) || location.protocol === 'file:' || location.search.includes('p2p=1');
 
   const state = {
     mode: 'solo', // 'solo' | 'online'
@@ -19,10 +19,11 @@
     hostId: 'p_local',
     fillBots: true,
     members: [],
-    ws: null,
+    net: null,
+    connecting: false,
     localWorld: null,
     renderState: null,
-    prevPositions: {},
+    smoothPos: {},
     rafId: null,
     lastFrameTime: 0,
     shakeTimer: 0,
@@ -257,46 +258,110 @@
     }, 900);
   }
 
+  function setConnecting(val) {
+    state.connecting = Boolean(val);
+    $('btn-create-room').disabled = state.connecting;
+    $('btn-join-room').disabled = state.connecting;
+  }
+
+  function disconnectOnline() {
+    setConnecting(false);
+    if (state.net) {
+      const old = state.net;
+      state.net = null;
+      try { old.close(); } catch (_e) {}
+    }
+  }
+
   function syncLoadout() {
-    if (state.mode === 'online' && state.ws && state.ws.readyState === WebSocket.OPEN) {
-      state.ws.send(JSON.stringify({
+    if (state.mode === 'online' && state.net) {
+      state.net.send({
         type: 'update_loadout',
         name: state.name,
         riderId: state.riderId,
         mountId: state.mountId
-      }));
+      });
     }
   }
 
-  // --- WEBSOCKET ONLINE ---
-  function connectOnline(onOpenAction) {
-    if (isStandalone) {
-      showHomeStatus('Mode Room Online 4 Pemain butuh server multiplayer aktif. Di versi ini kamu bisa langsung Main Solo (vs 3 Bot) dengan kontrol HP penuh!', true);
-      return;
+  function handleNetMessage(msg) {
+    if (!msg || typeof msg.type !== 'string') return;
+    if (msg.type === 'welcome') {
+      state.myId = msg.playerId;
+    } else if (msg.type === 'room_joined') {
+      setConnecting(false);
+      state.mode = 'online';
+      state.roomCode = msg.code;
+      state.myId = msg.playerId;
+      clearHomeStatus();
+      showScreen('lobby');
+    } else if (msg.type === 'lobby') {
+      state.roomCode = msg.code;
+      state.hostId = msg.hostId;
+      state.fillBots = Boolean(msg.fillBots);
+      state.members = msg.members || [];
+      if (state.screen === 'game' || state.screen === 'podium') {
+        showScreen('lobby');
+      }
+      renderLobby();
+    } else if (msg.type === 'match_start') {
+      resetVisualEffects();
+      state.renderState = msg.state;
+      showScreen('game');
+    } else if (msg.type === 'state') {
+      state.renderState = msg.state;
+      if (Array.isArray(msg.events)) {
+        msg.events.forEach(handleGameEvent);
+      }
+      if (msg.state.phase === 'match_over' && state.screen !== 'podium') {
+        openPodium(msg.state);
+      }
+    } else if (msg.type === 'error') {
+      setConnecting(false);
+      showHomeStatus(msg.message || 'Terjadi kesalahan.', false);
     }
-    clearHomeStatus();
-    if (state.ws && state.ws.readyState === WebSocket.OPEN) {
-      onOpenAction(state.ws);
-      return;
+  }
+
+  function handleNetClose(reason) {
+    setConnecting(false);
+    state.net = null;
+    if (state.mode === 'online' && state.screen !== 'home') {
+      showHomeStatus(reason || 'Koneksi ke room terputus.', false);
+      state.mode = 'solo';
+      state.roomCode = null;
+      showScreen('home');
+    } else if (reason) {
+      showHomeStatus(reason, false);
     }
-    if (state.ws) {
-      try { state.ws.close(); } catch (_e) {}
-    }
+  }
+
+  function connectWebSocket(onOpenAction) {
+    disconnectOnline();
+    setConnecting(true);
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const ws = new WebSocket(`${proto}//${location.host}/ws`);
-    state.ws = ws;
+    const adapter = {
+      send: (obj) => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify(obj));
+        }
+      },
+      close: () => {
+        try { ws.close(); } catch (_e) {}
+      }
+    };
+    state.net = adapter;
 
     ws.onopen = () => {
-      onOpenAction(ws);
+      onOpenAction(adapter);
     };
     ws.onerror = () => {
+      setConnecting(false);
       showHomeStatus('Gagal terhubung ke server mabar. Coba lagi atau main Solo vs 3 Bot.', false);
     };
     ws.onclose = () => {
-      if (state.mode === 'online' && state.screen !== 'home') {
-        showHomeStatus('Koneksi ke room terputus.', false);
-        state.mode = 'solo';
-        showScreen('home');
+      if (state.net === adapter) {
+        handleNetClose('Koneksi ke room terputus.');
       }
     };
     ws.onmessage = (ev) => {
@@ -306,39 +371,75 @@
       } catch (_e) {
         return;
       }
-      if (msg.type === 'welcome') {
-        state.myId = msg.playerId;
-      } else if (msg.type === 'room_joined') {
-        state.mode = 'online';
-        state.roomCode = msg.code;
-        state.myId = msg.playerId;
-        clearHomeStatus();
-        showScreen('lobby');
-      } else if (msg.type === 'lobby') {
-        state.roomCode = msg.code;
-        state.hostId = msg.hostId;
-        state.fillBots = Boolean(msg.fillBots);
-        state.members = msg.members || [];
-        if (state.screen === 'game' || state.screen === 'podium') {
-          showScreen('lobby');
-        }
-        renderLobby();
-      } else if (msg.type === 'match_start') {
-        resetVisualEffects();
-        state.renderState = msg.state;
-        showScreen('game');
-      } else if (msg.type === 'state') {
-        state.renderState = msg.state;
-        if (Array.isArray(msg.events)) {
-          msg.events.forEach(handleGameEvent);
-        }
-        if (msg.state.phase === 'match_over' && state.screen !== 'podium') {
-          openPodium(msg.state);
-        }
-      } else if (msg.type === 'error') {
-        showHomeStatus(msg.message || 'Terjadi kesalahan.', false);
-      }
+      handleNetMessage(msg);
     };
+  }
+
+  function createOnlineRoom() {
+    if (state.connecting) return;
+    const profile = { name: state.name, riderId: state.riderId, mountId: state.mountId };
+    if (useP2P) {
+      if (!window.P2PNet || !window.P2PNet.isAvailable()) {
+        showHomeStatus('Fitur mabar belum siap dimuat. Muat ulang halaman lalu coba lagi.', false);
+        return;
+      }
+      disconnectOnline();
+      setConnecting(true);
+      showHomeStatus('Membuat room online...', true);
+      state.net = window.P2PNet.createRoom(profile, {
+        onMessage: handleNetMessage,
+        onError: (msg) => {
+          disconnectOnline();
+          showHomeStatus(msg, false);
+        },
+        onClose: handleNetClose
+      });
+      return;
+    }
+
+    showHomeStatus('Membuat room online...', true);
+    connectWebSocket((net) => {
+      net.send({
+        type: 'create_room',
+        name: profile.name,
+        riderId: profile.riderId,
+        mountId: profile.mountId
+      });
+    });
+  }
+
+  function joinOnlineRoom(code) {
+    if (state.connecting) return;
+    const profile = { name: state.name, riderId: state.riderId, mountId: state.mountId };
+    if (useP2P) {
+      if (!window.P2PNet || !window.P2PNet.isAvailable()) {
+        showHomeStatus('Fitur mabar belum siap dimuat. Muat ulang halaman lalu coba lagi.', false);
+        return;
+      }
+      disconnectOnline();
+      setConnecting(true);
+      showHomeStatus(`Menghubungkan ke room ${code}...`, true);
+      state.net = window.P2PNet.joinRoom(code, profile, {
+        onMessage: handleNetMessage,
+        onError: (msg) => {
+          disconnectOnline();
+          showHomeStatus(msg, false);
+        },
+        onClose: handleNetClose
+      });
+      return;
+    }
+
+    showHomeStatus(`Menghubungkan ke room ${code}...`, true);
+    connectWebSocket((net) => {
+      net.send({
+        type: 'join_room',
+        code,
+        name: profile.name,
+        riderId: profile.riderId,
+        mountId: profile.mountId
+      });
+    });
   }
 
   // --- SOLO ENGINE ---
@@ -379,6 +480,7 @@
   }
 
   function resetVisualEffects() {
+    state.smoothPos = {};
     state.particles = [];
     state.floatTexts = [];
     state.skidMarks = [];
@@ -500,6 +602,7 @@
       $('round-overlay').classList.remove('hidden');
     } else if (evt.type === 'round_start') {
       $('round-overlay').classList.add('hidden');
+      state.smoothPos = {};
       state.skidMarks = [];
       state.alertText = `RONDE ${evt.round}!`;
       state.alertTimer = 1.6;
@@ -790,16 +893,16 @@
   }
 
   function sendOnlineInputNow() {
-    if (state.mode !== 'online' || !state.ws || state.ws.readyState !== WebSocket.OPEN) return;
+    if (state.mode !== 'online' || !state.net) return;
     gatherCombinedInput();
-    state.ws.send(JSON.stringify({
+    state.net.send({
       type: 'input',
       dx: Number(state.input.dx.toFixed(2)),
       dy: Number(state.input.dy.toFixed(2)),
       charging: state.input.charging,
       releaseDash: state.input.releaseDash,
       skill: state.input.skill
-    }));
+    });
     state.input.releaseDash = false;
     state.input.skill = false;
   }
@@ -879,14 +982,27 @@
       sendOnlineInputNow();
     }
 
-    // Visual trail ticks
+    // Visual trail ticks & smooth 60 FPS interpolation for online mode
     const ws = state.renderState;
     if (ws && ws.players) {
+      const lerpAlpha = Math.min(1, dt * 22);
       for (const p of ws.players) {
+        if (state.mode === 'online') {
+          let sp = state.smoothPos[p.id];
+          if (!sp || Math.hypot(p.x - sp.x, p.y - sp.y) > 120) {
+            sp = { x: p.x, y: p.y };
+            state.smoothPos[p.id] = sp;
+          } else {
+            sp.x += (p.x - sp.x) * lerpAlpha;
+            sp.y += (p.y - sp.y) * lerpAlpha;
+          }
+        }
         if ((p.state === 'SKIDDING' || p.state === 'DASHING') && Math.random() < 0.72) {
+          const tx = state.mode === 'online' && state.smoothPos[p.id] ? state.smoothPos[p.id].x : p.x;
+          const ty = state.mode === 'online' && state.smoothPos[p.id] ? state.smoothPos[p.id].y : p.y;
           state.skidMarks.push({
-            x: p.x + (Math.random() - 0.5) * 12,
-            y: p.y + 12,
+            x: tx + (Math.random() - 0.5) * 12,
+            y: ty + 12,
             r: p.state === 'DASHING' ? 6 : 5,
             life: 0.7,
             maxLife: 0.7,
@@ -1165,7 +1281,13 @@
     }
 
     // Players sorted by Y for clean 2.5D overlap
-    const sortedPlayers = (ws.players || []).slice().sort((a, b) => a.y - b.y);
+    const sortedPlayers = (ws.players || []).map((p) => {
+      if (state.mode === 'online' && state.smoothPos[p.id]) {
+        const sp = state.smoothPos[p.id];
+        return Object.assign({}, p, { x: sp.x, y: sp.y });
+      }
+      return p;
+    }).sort((a, b) => a.y - b.y);
     for (const p of sortedPlayers) {
       SL.drawMountedPlayer(ctx, p, time, p.id === state.myId);
     }
@@ -1212,6 +1334,7 @@
     $('btn-solo').addEventListener('click', () => {
       SFX.unlock();
       SFX.playClick();
+      disconnectOnline();
       state.mode = 'solo';
       state.myId = 'p_local';
       state.hostId = 'p_local';
@@ -1223,14 +1346,7 @@
     $('btn-create-room').addEventListener('click', () => {
       SFX.unlock();
       SFX.playClick();
-      connectOnline((ws) => {
-        ws.send(JSON.stringify({
-          type: 'create_room',
-          name: state.name,
-          riderId: state.riderId,
-          mountId: state.mountId
-        }));
-      });
+      createOnlineRoom();
     });
 
     $('btn-join-room').addEventListener('click', () => {
@@ -1241,24 +1357,18 @@
         showHomeStatus('Masukkan kode room 4 huruf dulu ya.', false);
         return;
       }
-      connectOnline((ws) => {
-        ws.send(JSON.stringify({
-          type: 'join_room',
-          code,
-          name: state.name,
-          riderId: state.riderId,
-          mountId: state.mountId
-        }));
-      });
+      joinOnlineRoom(code);
     });
 
     $('btn-lobby-back').addEventListener('click', () => {
       SFX.playClick();
-      if (state.mode === 'online' && state.ws && state.ws.readyState === WebSocket.OPEN) {
-        state.ws.send(JSON.stringify({ type: 'leave_room' }));
+      if (state.mode === 'online' && state.net) {
+        state.net.send({ type: 'leave_room' });
       }
+      disconnectOnline();
       state.mode = 'solo';
       state.roomCode = null;
+      clearHomeStatus();
       showScreen('home');
     });
 
@@ -1279,8 +1389,8 @@
     });
 
     $('toggle-bots').addEventListener('change', (ev) => {
-      if (state.mode === 'online' && state.ws && state.ws.readyState === WebSocket.OPEN) {
-        state.ws.send(JSON.stringify({ type: 'toggle_bots', fillBots: ev.target.checked }));
+      if (state.mode === 'online' && state.net) {
+        state.net.send({ type: 'toggle_bots', fillBots: ev.target.checked });
       }
     });
 
@@ -1302,8 +1412,8 @@
       SFX.playClick();
       if (state.mode === 'solo') {
         startSoloMatch();
-      } else if (state.ws && state.ws.readyState === WebSocket.OPEN) {
-        state.ws.send(JSON.stringify({ type: 'start_match' }));
+      } else if (state.net) {
+        state.net.send({ type: 'start_match' });
       }
     });
 
@@ -1315,8 +1425,18 @@
     $('btn-exit-game').addEventListener('click', () => {
       SFX.playClick();
       state.localWorld = null;
-      if (state.mode === 'online' && state.ws && state.ws.readyState === WebSocket.OPEN && state.hostId === state.myId) {
-        state.ws.send(JSON.stringify({ type: 'back_to_lobby' }));
+      if (state.mode === 'online' && state.net) {
+        if (state.hostId === state.myId) {
+          state.net.send({ type: 'back_to_lobby' });
+        } else {
+          state.net.send({ type: 'leave_room' });
+          disconnectOnline();
+          state.mode = 'solo';
+          state.roomCode = null;
+          clearHomeStatus();
+          showScreen('home');
+          return;
+        }
       }
       renderLobby();
       showScreen('lobby');
@@ -1327,15 +1447,15 @@
       SFX.playClick();
       if (state.mode === 'solo') {
         startSoloMatch();
-      } else if (state.ws && state.ws.readyState === WebSocket.OPEN) {
-        state.ws.send(JSON.stringify({ type: 'rematch' }));
+      } else if (state.net) {
+        state.net.send({ type: 'rematch' });
       }
     });
 
     $('btn-change-loadout').addEventListener('click', () => {
       SFX.playClick();
-      if (state.mode === 'online' && state.ws && state.ws.readyState === WebSocket.OPEN) {
-        state.ws.send(JSON.stringify({ type: 'back_to_lobby' }));
+      if (state.mode === 'online' && state.net) {
+        state.net.send({ type: 'back_to_lobby' });
       } else {
         renderLobby();
         showScreen('lobby');
@@ -1349,10 +1469,14 @@
   setupControls();
   SL.preloadAssets();
 
-  // Auto-fill room code from ?room=XXXX link
+  // Auto-fill room code from ?room=XXXX link (works on GitHub Pages too!)
   const params = new URLSearchParams(location.search);
   const autoRoom = params.get('room');
-  if (autoRoom && !isStandalone) {
-    $('join-code').value = autoRoom.toUpperCase().slice(0, 4);
+  if (autoRoom) {
+    const cleanCode = autoRoom.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+    if (cleanCode.length === 4) {
+      $('join-code').value = cleanCode;
+      showHomeStatus(`Kode room ${cleanCode} siap! Isi namamu lalu tekan GABUNG.`, true);
+    }
   }
 })();

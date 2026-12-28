@@ -5,6 +5,9 @@ Game arena *knockback* 4 pemain di atas panggung es licin ala **Crash Bash (PS1)
 **Main Langsung (GitHub Pages):** https://bangdills.github.io/nyerosot-game/
 
 ## Fitur Utama
+* **Mode Mabar Online 4 Pemain (Langsung di GitHub Pages!):**
+  * 1 pemain klik **`Buat Room (4 Pemain)`** → salin link undangan (`?room=XXXX`) atau bagikan kode 4 huruf.
+  * Hingga 3 teman lain gabung lewat link/kode tersebut dan bebas memilih **Karakter** & **Hewan** masing-masing (slot kosong otomatis bisa diisi **Bot AI** atau dimatikan oleh Host).
 * **16 Kombinasi (4 Karakter × 4 Mount):**
   * **Karakter (Penunggang):** *Bocah Kampung* (P1), *Pak RT* (P2), *Anak Kos* (P3), *Mbak Tangguh* (P4).
   * **Mount (Hewan):** *Domba* (*Wool Puff*), *Kuda Poni* (*Brake Kick*), *Ayam Jago* (*Panic Flap*), *Kerbau Mini* (*Heavy Stomp*).
@@ -18,8 +21,10 @@ Game arena *knockback* 4 pemain di atas panggung es licin ala **Crash Bash (PS1)
   * Kanan bawah: **`DORONG`** (tap cepat / tahan-lepas) & **`SKILL`** (jurus khas tiap hewan).
 * **PC:** `WASD` / tombol Panah (gerak), `Spasi` (tahan & lepas dorong), `Shift` / `E` (skill).
 
-## Menjalankan Server Multiplayer 4 Pemain (Opsional)
-Versi GitHub Pages menjalankan mode **Main Solo (vs 3 Bot)** secara statis langsung di browser. Repository ini juga menyertakan server multiplayer 4 pemain berbasis WebSocket (`server.js`) untuk mabar lewat kode room 4 huruf:
+## Catatan Jaringan & Server WebSocket (Opsional)
+Di **GitHub Pages**, mode mabar berjalan langsung antar-perangkat (Host memegang simulasi arena, jadi pastikan tab Host tetap terbuka selama pertandingan). Jika pada jaringan seluler tertentu koneksi terhambat NAT operator, coba gunakan Wi-Fi atau ganti Host.
+
+Repository ini juga menyertakan server multiplayer WebSocket opsional (`server.js`) untuk hosting terpusat:
 
 ```bash
 npm install
