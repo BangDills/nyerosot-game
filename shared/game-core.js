@@ -18,7 +18,11 @@
       name: 'Bocah Kampung',
       shortName: 'Bocah',
       slotLabel: 'P1',
+      role: 'Si Gesit Heboh',
       color: '#E53935',
+      theme: ['#EF4444', '#991B1B'],
+      bannerBg: '#FFE066',
+      stars: 4,
       desc: 'Kaos merah, celana biru, sandal jepit. Ekspresi paling heboh saat nyerosot!'
     },
     pakrt: {
@@ -26,7 +30,11 @@
       name: 'Pak RT',
       shortName: 'Pak RT',
       slotLabel: 'P2',
+      role: 'Tetua Arena',
       color: '#F5B82E',
+      theme: ['#F59E0B', '#B45309'],
+      bannerBg: '#FEF08A',
+      stars: 4,
       desc: 'Peci hitam & batik emas. Sok tenang, tapi pecinya terbang pas panik.'
     },
     anakkos: {
@@ -34,7 +42,11 @@
       name: 'Anak Kos',
       shortName: 'Anak Kos',
       slotLabel: 'P3',
+      role: 'Santuy Tapi Ngeri',
       color: '#7E57C2',
+      theme: ['#8B5CF6', '#4C1D95'],
+      bannerBg: '#FDE047',
+      stars: 4,
       desc: 'Hoodie ungu & sandal rumah. Ngantuk pas santai, langsung melek pas meleset.'
     },
     mbaktangguh: {
@@ -42,7 +54,11 @@
       name: 'Mbak Tangguh',
       shortName: 'Mbak',
       slotLabel: 'P4',
+      role: 'Petarung Fokus',
       color: '#00897B',
+      theme: ['#14B8A6', '#0F766E'],
+      bannerBg: '#FFE066',
+      stars: 5,
       desc: 'Ikat kepala emerald & rompi tosca. Fokus dan tangguh saat tabrakan.'
     }
   };
@@ -68,8 +84,12 @@
       bounce: 1.35,
       skillCd: 6.0,
       skillName: 'Wool Puff',
+      skillIcon: '🐑',
       skillDesc: '1,5 dtk bulu membal — penabrak justru terpental balik!',
       slipLabel: 'Sedang',
+      theme: ['#38BDF8', '#0369A1'],
+      bannerBg: '#FFE066',
+      stars: 4,
       bars: { massa: 3, power: 3, grip: 3, slip: 3 }
     },
     kuda_poni: {
@@ -92,8 +112,12 @@
       bounce: 1.05,
       skillCd: 5.5,
       skillName: 'Brake Kick',
+      skillIcon: '🐴',
       skillDesc: 'Rem mendadak saat nyerosot sambil menendang musuh di belakang.',
       slipLabel: 'Sangat Tinggi',
+      theme: ['#F43F5E', '#9F1239'],
+      bannerBg: '#FFE066',
+      stars: 4,
       bars: { massa: 4, power: 5, grip: 2, slip: 5 }
     },
     ayam: {
@@ -116,8 +140,12 @@
       bounce: 1.10,
       skillCd: 5.0,
       skillName: 'Panic Flap',
+      skillIcon: '🐓',
       skillDesc: 'Kepak sayap 0,45 dtk untuk lompat & menyelamatkan diri di bibir es!',
       slipLabel: 'Rendah',
+      theme: ['#FB923C', '#B45309'],
+      bannerBg: '#FEF08A',
+      stars: 3,
       bars: { massa: 1, power: 2, grip: 4, slip: 2 }
     },
     kerbau_mini: {
@@ -140,9 +168,125 @@
       bounce: 1.00,
       skillCd: 6.5,
       skillName: 'Heavy Stomp',
+      skillIcon: '🐃',
       skillDesc: 'Hentak es (area kejut) + tahan dorongan selama 1,2 dtk.',
       slipLabel: 'Sedang',
+      theme: ['#64748B', '#1E293B'],
+      bannerBg: '#FFE066',
+      stars: 5,
       bars: { massa: 5, power: 4, grip: 2, slip: 3 }
+    },
+    kangguru: {
+      id: 'kangguru',
+      name: 'Kangguru',
+      role: 'Brawler / Kicker',
+      w: 251,
+      h: 260,
+      anchor: { x: 0.527, y: 0.531 },
+      riderScale: 0.68,
+      riderOffsetY: 6,
+      drawScale: 0.365,
+      mass: 1.05,
+      power: 1.25,
+      accel: 760,
+      maxSpeed: 255,
+      friction: 0.966,
+      skidDur: 0.88,
+      radius: 28,
+      bounce: 1.20,
+      skillCd: 5.5,
+      skillName: 'Kangaroo Kick',
+      skillIcon: '🦵',
+      skillDesc: 'Tendangan lompat ke depan — melontarkan musuh dengan keras!',
+      slipLabel: 'Sedang',
+      theme: ['#F97316', '#C2410C'],
+      bannerBg: '#FFE066',
+      stars: 4,
+      bars: { massa: 3, power: 4, grip: 3, slip: 3 }
+    },
+    panda: {
+      id: 'panda',
+      name: 'Panda',
+      role: 'Rolling Tank',
+      w: 260,
+      h: 212,
+      anchor: { x: 0.306, y: 0.361 },
+      riderScale: 0.70,
+      riderOffsetY: 10,
+      drawScale: 0.385,
+      mass: 1.48,
+      power: 1.15,
+      accel: 590,
+      maxSpeed: 215,
+      friction: 0.972,
+      skidDur: 1.05,
+      radius: 31,
+      bounce: 1.45,
+      skillCd: 6.0,
+      skillName: 'Panda Roll',
+      skillIcon: '🐼',
+      skillDesc: 'Menggulung jadi bola bulat 1,1 dtk — dorong & pantulkan semua musuh sekitar!',
+      slipLabel: 'Tinggi',
+      theme: ['#10B981', '#047857'],
+      bannerBg: '#FFE066',
+      stars: 5,
+      bars: { massa: 5, power: 4, grip: 3, slip: 4 }
+    },
+    harimau: {
+      id: 'harimau',
+      name: 'Harimau',
+      role: 'Apex Stunner',
+      w: 260,
+      h: 197,
+      anchor: { x: 0.427, y: 0.435 },
+      riderScale: 0.68,
+      riderOffsetY: 9,
+      drawScale: 0.385,
+      mass: 1.22,
+      power: 1.35,
+      accel: 790,
+      maxSpeed: 268,
+      friction: 0.970,
+      skidDur: 1.00,
+      radius: 29,
+      bounce: 1.05,
+      skillCd: 6.5,
+      skillName: 'Auman Maut',
+      skillIcon: '🐯',
+      skillDesc: 'Mengaum keras di area sekitar — bikin musuh terdekat STUN 1,5 dtk!',
+      slipLabel: 'Sedang',
+      theme: ['#F59E0B', '#B91C1C'],
+      bannerBg: '#FFE066',
+      stars: 5,
+      bars: { massa: 4, power: 5, grip: 3, slip: 3 }
+    },
+    merak: {
+      id: 'merak',
+      name: 'Burung Merak',
+      role: 'Acrobat / Evade',
+      w: 253,
+      h: 260,
+      anchor: { x: 0.550, y: 0.542 },
+      riderScale: 0.64,
+      riderOffsetY: 5,
+      drawScale: 0.365,
+      mass: 0.78,
+      power: 0.90,
+      accel: 830,
+      maxSpeed: 262,
+      friction: 0.958,
+      skidDur: 0.68,
+      radius: 26,
+      bounce: 1.15,
+      skillCd: 4.8,
+      skillName: 'Lompat Merak',
+      skillIcon: '🦚',
+      skillDesc: 'Loncat tinggi 0,65 dtk (EVADE) — kebal tabrakan, skill musuh, & pinggir es!',
+      slipLabel: 'Rendah',
+      theme: ['#06B6D4', '#6D28D9'],
+      bannerBg: '#FEF08A',
+      stars: 4,
+      bars: { massa: 2, power: 2, grip: 4, slip: 2 }
     }
   };
 
@@ -217,7 +361,13 @@
       skillCd: 0,
       woolTimer: 0,
       anchorTimer: 0,
+      ballTimer: 0,
+      ballHitCds: {},
+      roarStunTimer: 0,
+      evadeTimer: 0,
       airTimer: 0,
+      airMaxDur: 0.45,
+      airPeak: 34,
       airHeight: 0,
       chiliTimer: 0,
       gripTimer: 0,
@@ -316,7 +466,13 @@
       p.skillCd = 0;
       p.woolTimer = 0;
       p.anchorTimer = 0;
+      p.ballTimer = 0;
+      p.ballHitCds = {};
+      p.roarStunTimer = 0;
+      p.evadeTimer = 0;
       p.airTimer = 0;
+      p.airMaxDur = 0.45;
+      p.airPeak = 34;
       p.airHeight = 0;
       p.chiliTimer = 0;
       p.gripTimer = 0;
@@ -340,13 +496,13 @@
   }
 
   function activateSkill(world, p, input) {
-    if (p.state === 'FALLING' || p.state === 'OUT' || p.skillCd > 0) return false;
+    if (p.state === 'FALLING' || p.state === 'OUT' || p.skillCd > 0 || p.roarStunTimer > 0) return false;
     const m = MOUNTS[p.mountId];
     p.skillCd = m.skillCd;
 
     if (p.mountId === 'domba') {
       p.woolTimer = 1.5;
-      emit(world, { type: 'skill', id: p.id, mountId: p.mountId, x: p.x, y: p.y, label: 'WOOL PUFF!' });
+      emit(world, { type: 'skill', id: p.id, mountId: p.mountId, x: p.x, y: p.y, color: '#E0F2FE', label: 'WOOL PUFF!' });
       return true;
     }
 
@@ -363,11 +519,12 @@
       const by = p.y - Math.sin(p.angle) * 34;
       for (let i = 0; i < world.players.length; i++) {
         const t = world.players[i];
-        if (t.id === p.id || t.state === 'FALLING' || t.state === 'OUT') continue;
+        if (t.id === p.id || t.state === 'FALLING' || t.state === 'OUT' || t.evadeTimer > 0) continue;
         const d = hypot(t.x - bx, t.y - by);
         if (d <= 85) {
-          const nx = d > 1 ? (t.x - p.x) / hypot(t.x - p.x, t.y - p.y) : -Math.cos(p.angle);
-          const ny = d > 1 ? (t.y - p.y) / hypot(t.x - p.x, t.y - p.y) : -Math.sin(p.angle);
+          const distP = hypot(t.x - p.x, t.y - p.y) || 1;
+          const nx = d > 1 ? (t.x - p.x) / distP : -Math.cos(p.angle);
+          const ny = d > 1 ? (t.y - p.y) / distP : -Math.sin(p.angle);
           const tm = MOUNTS[t.mountId];
           const anchorMult = t.anchorTimer > 0 ? 0.35 : 1.0;
           const kb = 420 * (1.15 / tm.mass) * anchorMult;
@@ -379,7 +536,7 @@
           emit(world, { type: 'bonk', x: t.x, y: t.y, mountId: p.mountId, power: 0.75 });
         }
       }
-      emit(world, { type: 'skill', id: p.id, mountId: p.mountId, x: bx, y: by, angle: p.angle, label: 'BRAKE KICK!' });
+      emit(world, { type: 'skill', id: p.id, mountId: p.mountId, x: bx, y: by, angle: p.angle, color: '#FDE047', label: 'BRAKE KICK!' });
       return true;
     }
 
@@ -402,6 +559,8 @@
         }
       }
       p.airTimer = 0.45;
+      p.airMaxDur = 0.45;
+      p.airPeak = 34;
       p.state = 'MOVE';
       p.skidTimer = 0;
       p.dashTimer = 0;
@@ -409,7 +568,7 @@
       p.vy = dy * 290;
       p.angle = Math.atan2(dy, dx);
       if (Math.abs(dx) > 0.15) p.facing = dx >= 0 ? 1 : -1;
-      emit(world, { type: 'skill', id: p.id, mountId: p.mountId, x: p.x, y: p.y, label: 'PANIC FLAP!' });
+      emit(world, { type: 'skill', id: p.id, mountId: p.mountId, x: p.x, y: p.y, color: '#FEF08A', label: 'PANIC FLAP!' });
       return true;
     }
 
@@ -424,7 +583,7 @@
       }
       for (let i = 0; i < world.players.length; i++) {
         const t = world.players[i];
-        if (t.id === p.id || t.state === 'FALLING' || t.state === 'OUT') continue;
+        if (t.id === p.id || t.state === 'FALLING' || t.state === 'OUT' || t.evadeTimer > 0) continue;
         const dx = t.x - p.x;
         const dy = t.y - p.y;
         const d = hypot(dx, dy);
@@ -441,7 +600,177 @@
           t.hitFlash = 0.16;
         }
       }
-      emit(world, { type: 'skill', id: p.id, mountId: p.mountId, x: p.x, y: p.y, radius: 115, label: 'HEAVY STOMP!' });
+      emit(world, { type: 'skill', id: p.id, mountId: p.mountId, x: p.x, y: p.y, radius: 115, color: '#FACC15', label: 'HEAVY STOMP!' });
+      return true;
+    }
+
+    if (p.mountId === 'kangguru') {
+      // Jump-kick forward launching enemies in front
+      const fx = Math.cos(p.angle);
+      const fy = Math.sin(p.angle);
+      if (p.state === 'SKIDDING' || p.state === 'CHARGING') {
+        p.state = 'MOVE';
+        p.skidTimer = 0;
+        p.chargeTime = 0;
+        p.chargeRatio = 0;
+      }
+      p.airTimer = 0.24;
+      p.airMaxDur = 0.24;
+      p.airPeak = 22;
+      p.vx = fx * 220;
+      p.vy = fy * 220;
+
+      const kx = p.x + fx * 44;
+      const ky = p.y + fy * 44;
+      let hitAny = false;
+      for (let i = 0; i < world.players.length; i++) {
+        const t = world.players[i];
+        if (t.id === p.id || t.state === 'FALLING' || t.state === 'OUT' || t.evadeTimer > 0) continue;
+        const dx = t.x - p.x;
+        const dy = t.y - p.y;
+        const dP = hypot(dx, dy);
+        const dK = hypot(t.x - kx, t.y - ky);
+        const dotFwd = dP > 0.1 ? (dx * fx + dy * fy) / dP : 1;
+        if (dK <= 68 || (dP <= 96 && dotFwd > 0.2)) {
+          const tm = MOUNTS[t.mountId];
+          const nx = dP > 0.1 ? (dx / dP) * 0.45 + fx * 0.55 : fx;
+          const ny = dP > 0.1 ? (dy / dP) * 0.45 + fy * 0.55 : fy;
+          const nlen = hypot(nx, ny) || 1;
+          const anchorMult = t.anchorTimer > 0 ? 0.35 : 1.0;
+          const counterMult = t.state === 'SKIDDING' ? 1.25 : 1.0;
+          const kb = 540 * (1.25 / tm.mass) * anchorMult * counterMult;
+          t.vx = (nx / nlen) * kb;
+          t.vy = (ny / nlen) * kb;
+          t.stunTimer = 0.30;
+          t.lastHitBy = p.id;
+          t.lastHitTime = world.time;
+          t.hitFlash = 0.22;
+          if (t.state === 'CHARGING') {
+            t.state = 'MOVE';
+            t.chargeTime = 0;
+            t.chargeRatio = 0;
+          }
+          hitAny = true;
+          emit(world, { type: 'bonk', x: t.x, y: t.y, mountId: p.mountId, counter: counterMult > 1, power: 0.9 });
+        }
+      }
+      if (hitAny) {
+        p.vx *= 0.25;
+        p.vy *= 0.25;
+      }
+      emit(world, { type: 'skill', id: p.id, mountId: p.mountId, x: p.x + fx * 36, y: p.y + fy * 36, radius: 75, color: '#FB923C', label: 'TENDANG!' });
+      return true;
+    }
+
+    if (p.mountId === 'panda') {
+      // Curl into a round bouncing ball & blast surrounding enemies
+      p.ballTimer = 1.1;
+      p.ballHitCds = {};
+      if (p.state === 'SKIDDING' || p.state === 'CHARGING') {
+        p.state = 'MOVE';
+        p.skidTimer = 0;
+        p.chargeTime = 0;
+        p.chargeRatio = 0;
+      }
+      for (let i = 0; i < world.players.length; i++) {
+        const t = world.players[i];
+        if (t.id === p.id || t.state === 'FALLING' || t.state === 'OUT' || t.evadeTimer > 0) continue;
+        const dx = t.x - p.x;
+        const dy = t.y - p.y;
+        const d = hypot(dx, dy);
+        if (d <= 118 && d > 0.1) {
+          const tm = MOUNTS[t.mountId];
+          const nx = dx / d;
+          const ny = dy / d;
+          const anchorMult = t.anchorTimer > 0 ? 0.35 : 1.0;
+          const kb = 420 * (1.2 / tm.mass) * anchorMult;
+          t.vx += nx * kb;
+          t.vy += ny * kb;
+          t.lastHitBy = p.id;
+          t.lastHitTime = world.time;
+          t.hitFlash = 0.18;
+          emit(world, { type: 'bonk', x: t.x, y: t.y, mountId: p.mountId, power: 0.72 });
+        }
+      }
+      emit(world, { type: 'skill', id: p.id, mountId: p.mountId, x: p.x, y: p.y, radius: 118, color: '#34D399', label: 'PANDA BALL!' });
+      return true;
+    }
+
+    if (p.mountId === 'harimau') {
+      // Fierce roar stuns all nearby enemies for 1.5s
+      if (p.state === 'SKIDDING') {
+        p.state = 'MOVE';
+        p.skidTimer = 0;
+      }
+      for (let i = 0; i < world.players.length; i++) {
+        const t = world.players[i];
+        if (t.id === p.id || t.state === 'FALLING' || t.state === 'OUT' || t.evadeTimer > 0) continue;
+        const dx = t.x - p.x;
+        const dy = t.y - p.y;
+        const d = hypot(dx, dy);
+        if (d <= 155) {
+          const tm = MOUNTS[t.mountId];
+          const nx = d > 0.1 ? dx / d : Math.cos(p.angle);
+          const ny = d > 0.1 ? dy / d : Math.sin(p.angle);
+          t.roarStunTimer = 1.5;
+          if (t.state === 'CHARGING') {
+            t.state = 'MOVE';
+            t.chargeTime = 0;
+            t.chargeRatio = 0;
+          }
+          const push = 135 / tm.mass;
+          t.vx += nx * push;
+          t.vy += ny * push;
+          t.lastHitBy = p.id;
+          t.lastHitTime = world.time;
+          t.hitFlash = 0.25;
+          emit(world, { type: 'stun', x: t.x, y: t.y, targetId: t.id });
+        }
+      }
+      emit(world, { type: 'skill', id: p.id, mountId: p.mountId, x: p.x, y: p.y, radius: 155, color: '#F97316', label: 'AUMAN STUN!' });
+      return true;
+    }
+
+    if (p.mountId === 'merak') {
+      // High acrobatic evade leap (invulnerable to collisions, skills & ring-out)
+      const distCenter = hypot(p.x, p.y);
+      let dx = input.dx;
+      let dy = input.dy;
+      const mag = hypot(dx, dy);
+      if (distCenter > world.radius * 0.85 && distCenter > 5) {
+        dx = -p.x / distCenter;
+        dy = -p.y / distCenter;
+      } else if (mag > 0.25) {
+        dx /= mag;
+        dy /= mag;
+      } else if (distCenter > 5) {
+        dx = -p.x / distCenter;
+        dy = -p.y / distCenter;
+      } else {
+        dx = Math.cos(p.angle);
+        dy = Math.sin(p.angle);
+      }
+
+      p.airTimer = 0.65;
+      p.airMaxDur = 0.65;
+      p.airPeak = 52;
+      p.evadeTimer = 0.65;
+      p.state = 'MOVE';
+      p.skidTimer = 0;
+      p.dashTimer = 0;
+      p.chargeTime = 0;
+      p.chargeRatio = 0;
+      p.vx = dx * 280;
+      p.vy = dy * 280;
+      p.angle = Math.atan2(dy, dx);
+      if (Math.abs(dx) > 0.15) p.facing = dx >= 0 ? 1 : -1;
+
+      const dodgedDash = world.players.some(
+        (o) => o.id !== p.id && o.state === 'DASHING' && hypot(o.x - p.x, o.y - p.y) < 160
+      );
+      if (dodgedDash) p.stats.dodges += 1;
+
+      emit(world, { type: 'skill', id: p.id, mountId: p.mountId, x: p.x, y: p.y, radius: 72, color: '#22D3EE', label: 'EVADE!' });
       return true;
     }
 
@@ -585,16 +914,29 @@
       if (p.skillCd > 0) p.skillCd = Math.max(0, p.skillCd - dt);
       if (p.woolTimer > 0) p.woolTimer = Math.max(0, p.woolTimer - dt);
       if (p.anchorTimer > 0) p.anchorTimer = Math.max(0, p.anchorTimer - dt);
+      if (p.ballTimer > 0) p.ballTimer = Math.max(0, p.ballTimer - dt);
+      if (p.roarStunTimer > 0) p.roarStunTimer = Math.max(0, p.roarStunTimer - dt);
+      if (p.evadeTimer > 0) p.evadeTimer = Math.max(0, p.evadeTimer - dt);
       if (p.chiliTimer > 0) p.chiliTimer = Math.max(0, p.chiliTimer - dt);
       if (p.gripTimer > 0) p.gripTimer = Math.max(0, p.gripTimer - dt);
       if (p.stunTimer > 0) p.stunTimer = Math.max(0, p.stunTimer - dt);
       if (p.hitFlash > 0) p.hitFlash = Math.max(0, p.hitFlash - dt);
       if (p.botMem.nearMissCd > 0) p.botMem.nearMissCd -= dt;
+      if (p.ballHitCds) {
+        const cdKeys = Object.keys(p.ballHitCds);
+        for (let k = 0; k < cdKeys.length; k++) {
+          const cid = cdKeys[k];
+          p.ballHitCds[cid] -= dt;
+          if (p.ballHitCds[cid] <= 0) delete p.ballHitCds[cid];
+        }
+      }
 
       if (p.airTimer > 0) {
         p.airTimer = Math.max(0, p.airTimer - dt);
-        const progress = 1 - p.airTimer / 0.45;
-        p.airHeight = Math.sin(progress * Math.PI) * 34;
+        const dur = p.airMaxDur || 0.45;
+        const peak = p.airPeak || 34;
+        const progress = clamp(1 - p.airTimer / dur, 0, 1);
+        p.airHeight = Math.sin(progress * Math.PI) * peak;
       } else {
         p.airHeight = 0;
       }
@@ -613,10 +955,15 @@
         continue;
       }
 
-      // Check skill activation
+      const isRoarStunned = p.roarStunTimer > 0;
+      const isBall = p.ballTimer > 0;
+
+      // Check skill activation (blocked while stunned by Harimau roar)
       if (inp.skill) {
         inp.skill = false;
-        activateSkill(world, p, inp);
+        if (!isRoarStunned) {
+          activateSkill(world, p, inp);
+        }
       }
 
       const ix = clamp(inp.dx || 0, -1, 1);
@@ -628,7 +975,44 @@
       // Friction adjusted by power-up & sudden death
       const baseFriction = p.gripTimer > 0 ? 0.87 : Math.min(0.992, m.friction * slipFactor);
 
-      if (p.state === 'MOVE') {
+      if (isRoarStunned) {
+        // Hard stun from Harimau roar: ignore charge/dash/movement acceleration, only ice drag applies
+        inp.releaseDash = false;
+        if (p.state === 'CHARGING') {
+          p.state = 'MOVE';
+          p.chargeTime = 0;
+          p.chargeRatio = 0;
+        }
+        const drag = Math.pow(baseFriction, dt * 60);
+        p.vx *= drag;
+        p.vy *= drag;
+      } else if (isBall) {
+        // Panda Roll: immune to SKIDDING, boosted speed cap and smooth steering
+        inp.releaseDash = false;
+        if (p.state !== 'MOVE') {
+          p.state = 'MOVE';
+          p.skidTimer = 0;
+          p.dashTimer = 0;
+          p.chargeTime = 0;
+          p.chargeRatio = 0;
+        }
+        p.vx += nx * m.accel * 1.15 * dt;
+        p.vy += ny * m.accel * 1.15 * dt;
+        if (imag > 0.14) {
+          p.angle = Math.atan2(ny, nx);
+          if (Math.abs(nx) > 0.12) p.facing = nx >= 0 ? 1 : -1;
+        }
+        const drag = Math.pow(Math.min(0.992, baseFriction * 1.004), dt * 60);
+        p.vx *= drag;
+        p.vy *= drag;
+        const sp = hypot(p.vx, p.vy);
+        const cap = m.maxSpeed * 1.25 * (p.chiliTimer > 0 ? 1.18 : 1.0);
+        if (sp > cap) {
+          const nextSp = sp * 0.90 + cap * 0.10;
+          p.vx = (p.vx / sp) * nextSp;
+          p.vy = (p.vy / sp) * nextSp;
+        }
+      } else if (p.state === 'MOVE') {
         if (inp.charging) {
           p.state = 'CHARGING';
           p.chargeTime = dt;
@@ -746,6 +1130,20 @@
         const dist = hypot(dx, dy);
         const minDist = ma.radius + mb.radius;
 
+        // Merak Evade leaps cleanly over all collisions & dashes!
+        if (a.evadeTimer > 0 || b.evadeTimer > 0) {
+          if (dist < minDist + 24) {
+            if (a.evadeTimer > 0 && b.state === 'DASHING' && a.botMem.nearMissCd <= 0) {
+              a.stats.dodges += 1;
+              a.botMem.nearMissCd = 0.8;
+            } else if (b.evadeTimer > 0 && a.state === 'DASHING' && b.botMem.nearMissCd <= 0) {
+              b.stats.dodges += 1;
+              b.botMem.nearMissCd = 0.8;
+            }
+          }
+          continue;
+        }
+
         if (dist < minDist) {
           const nx = dist > 0.01 ? dx / dist : 1;
           const ny = dist > 0.01 ? dy / dist : 0;
@@ -758,10 +1156,41 @@
           b.x += nx * overlap * (ma.mass / totalMass);
           b.y += ny * overlap * (ma.mass / totalMass);
 
+          const aBall = a.ballTimer > 0;
+          const bBall = b.ballTimer > 0;
           const aDash = a.state === 'DASHING';
           const bDash = b.state === 'DASHING';
 
-          if (aDash && bDash) {
+          if (aBall || bBall) {
+            const applyBallBounce = (roller, opp, dirX, dirY) => {
+              const oppM = MOUNTS[opp.mountId];
+              const oppAnchor = opp.anchorTimer > 0 ? 0.35 : 1.0;
+              if (!roller.ballHitCds[opp.id]) {
+                const kb = 390 * (1.15 / oppM.mass) * oppAnchor;
+                opp.vx = dirX * kb;
+                opp.vy = dirY * kb;
+                opp.lastHitBy = roller.id;
+                opp.lastHitTime = world.time;
+                opp.hitFlash = 0.16;
+                if (opp.state === 'DASHING') {
+                  opp.state = 'MOVE';
+                  opp.dashHit = true;
+                  roller.vx += -dirX * kb * 0.45;
+                  roller.vy += -dirY * kb * 0.45;
+                }
+                roller.ballHitCds[opp.id] = 0.28;
+                emit(world, { type: 'bonk', x: (roller.x + opp.x) / 2, y: (roller.y + opp.y) / 2, mountId: roller.mountId, power: 0.72 });
+              }
+            };
+            if (aBall && bBall) {
+              applyBallBounce(a, b, nx, ny);
+              applyBallBounce(b, a, -nx, -ny);
+            } else if (aBall) {
+              applyBallBounce(a, b, nx, ny);
+            } else {
+              applyBallBounce(b, a, -nx, -ny);
+            }
+          } else if (aDash && bDash) {
             // HEAD-ON CLASH!
             const aStr = ma.mass + ma.power * (0.7 + a.chargeRatio * 0.5) * (a.chiliTimer > 0 ? 1.25 : 1);
             const bStr = mb.mass + mb.power * (0.7 + b.chargeRatio * 0.5) * (b.chiliTimer > 0 ? 1.25 : 1);
@@ -946,7 +1375,7 @@
 
   function computeBotInput(world, bot, dt) {
     const out = defaultInput();
-    if (world.phase !== 'playing' || bot.state === 'FALLING' || bot.state === 'OUT') {
+    if (world.phase !== 'playing' || bot.state === 'FALLING' || bot.state === 'OUT' || bot.roarStunTimer > 0) {
       return out;
     }
 
@@ -957,10 +1386,13 @@
     const distCenter = hypot(bot.x, bot.y);
     const safeRadius = world.radius * 0.76;
 
-    // Emergency skill use
+    // Emergency & tactical skill use
     if (bot.skillCd <= 0) {
       if (bot.mountId === 'ayam' && distCenter > world.radius * 0.86) {
         out.skill = true;
+      } else if (bot.mountId === 'merak') {
+        const threat = world.players.some(o => o.id !== bot.id && o.state === 'DASHING' && hypot(o.x - bot.x, o.y - bot.y) < 135);
+        if (threat || distCenter > world.radius * 0.84) out.skill = true;
       } else if (bot.mountId === 'kuda_poni' && bot.state === 'SKIDDING' && distCenter > world.radius * 0.72) {
         out.skill = true;
       } else if (bot.mountId === 'domba') {
@@ -969,6 +1401,23 @@
       } else if (bot.mountId === 'kerbau_mini') {
         const closeEnemy = world.players.some(o => o.id !== bot.id && o.state !== 'OUT' && o.state !== 'FALLING' && hypot(o.x - bot.x, o.y - bot.y) < 95);
         if (closeEnemy) out.skill = true;
+      } else if (bot.mountId === 'panda') {
+        const closeEnemy = world.players.some(o => o.id !== bot.id && o.state !== 'OUT' && o.state !== 'FALLING' && hypot(o.x - bot.x, o.y - bot.y) < 105);
+        if (closeEnemy) out.skill = true;
+      } else if (bot.mountId === 'harimau') {
+        const closeEnemy = world.players.some(o => o.id !== bot.id && o.state !== 'OUT' && o.state !== 'FALLING' && hypot(o.x - bot.x, o.y - bot.y) < 140);
+        if (closeEnemy) out.skill = true;
+      } else if (bot.mountId === 'kangguru') {
+        const fx = Math.cos(bot.angle);
+        const fy = Math.sin(bot.angle);
+        const inFront = world.players.some(o => {
+          if (o.id === bot.id || o.state === 'OUT' || o.state === 'FALLING') return false;
+          const dx = o.x - bot.x;
+          const dy = o.y - bot.y;
+          const d = hypot(dx, dy);
+          return d < 92 && d > 1 && ((dx * fx + dy * fy) / d) > 0.35;
+        });
+        if (inFront) out.skill = true;
       }
     }
 
@@ -997,7 +1446,7 @@
         if (o.id === bot.id || o.state === 'FALLING' || o.state === 'OUT') continue;
         const d = hypot(o.x - bot.x, o.y - bot.y);
         const edgeBonus = hypot(o.x, o.y) * 0.65;
-        const skidBonus = o.state === 'SKIDDING' ? 95 : 0;
+        const skidBonus = o.state === 'SKIDDING' || o.roarStunTimer > 0 ? 95 : 0;
         const score = edgeBonus + skidBonus - d;
         if (score > bestScore) {
           bestScore = score;
@@ -1078,6 +1527,9 @@
         skillCd: Number(p.skillCd.toFixed(2)),
         woolTimer: Number(p.woolTimer.toFixed(2)),
         anchorTimer: Number(p.anchorTimer.toFixed(2)),
+        ballTimer: Number(p.ballTimer.toFixed(2)),
+        roarStunTimer: Number(p.roarStunTimer.toFixed(2)),
+        evadeTimer: Number(p.evadeTimer.toFixed(2)),
         airHeight: Number(p.airHeight.toFixed(1)),
         chiliTimer: Number(p.chiliTimer.toFixed(2)),
         gripTimer: Number(p.gripTimer.toFixed(2)),

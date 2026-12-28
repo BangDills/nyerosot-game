@@ -515,6 +515,23 @@
     ctx.rotate(tilt);
     ctx.scale(p.facing * scaleX, scaleY);
 
+    // Merak evade aura (fanned cyan-gold shimmer behind soaring player)
+    if (p.evadeTimer > 0) {
+      ctx.save();
+      ctx.translate(0, -14);
+      for (let k = -3; k <= 3; k++) {
+        const a = -Math.PI / 2 + k * 0.28 + Math.sin(time * 16 + k) * 0.06;
+        ctx.strokeStyle = k % 2 === 0 ? 'rgba(34, 211, 238, 0.72)' : 'rgba(253, 224, 71, 0.7)';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(0, 8);
+        ctx.lineTo(Math.cos(a) * (m.radius + 26), Math.sin(a) * (m.radius + 26) + 8);
+        ctx.stroke();
+      }
+      ctx.restore();
+      ctx.globalAlpha = 0.85;
+    }
+
     // Wool puff bubble behind/around Domba when active
     if (p.woolTimer > 0) {
       ctx.save();
@@ -529,35 +546,129 @@
       ctx.restore();
     }
 
-    // Draw Mount PNG centered on ground contact
-    const mImg = mountImages[p.mountId];
-    const mLeft = -drawW * 0.5;
-    const mTop = -drawH + 18;
-    if (mImg) {
-      ctx.drawImage(mImg, mLeft, mTop, drawW, drawH);
-    } else {
-      ctx.fillStyle = '#E2E8F0';
+    // Spinning Panda Ball transformation when Panda Roll is active!
+    if (p.ballTimer > 0) {
+      const ballR = m.radius + 4;
+      ctx.save();
+      ctx.translate(0, -ballR + 14);
+      // Emerald speed aura ring
+      ctx.strokeStyle = 'rgba(52, 211, 153, 0.88)';
+      ctx.lineWidth = 5;
+      ctx.setLineDash([10, 6]);
       ctx.beginPath();
-      ctx.arc(0, -14, m.radius, 0, Math.PI * 2);
-      ctx.fill();
-    }
+      ctx.arc(0, 0, ballR + 8, time * 10, time * 10 + Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
 
-    // Draw Rider SVG anchored exactly to saddle_anchor
-    const pose = p.state === 'SKIDDING' || p.state === 'FALLING'
-      ? 'panic'
-      : (p.state === 'CHARGING' || p.state === 'DASHING' ? 'charge' : 'normal');
-    const rImg = riderImages[p.riderId] && riderImages[p.riderId][pose];
-    if (rImg) {
-      const rW = drawW * m.riderScale;
-      const rH = rW * (200 / 180);
-      const ax = mLeft + m.anchor.x * drawW;
-      const ay = mTop + m.anchor.y * drawH;
-      const rLeft = ax - rW * 0.50;
-      const rTop = ay - rH * 0.825 + m.riderOffsetY * m.drawScale;
-      ctx.drawImage(rImg, rLeft, rTop, rW, rH);
+      ctx.rotate(time * 14);
+      // Round ears peeking out of the spinning ball
+      ctx.fillStyle = '#1E293B';
+      ctx.strokeStyle = '#2D1F1A';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(-ballR * 0.62, -ballR * 0.7, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(ballR * 0.62, -ballR * 0.7, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Main white ball body
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(0, 0, ballR, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Bold black panda swirl bands
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(0, 0, ballR - 1, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.fillStyle = '#1E293B';
+      ctx.beginPath();
+      ctx.ellipse(-ballR * 0.35, -ballR * 0.55, ballR * 0.68, ballR * 0.42, -0.45, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(ballR * 0.45, ballR * 0.48, ballR * 0.7, ballR * 0.38, -0.4, 0, Math.PI * 2);
+      ctx.fill();
+      // Cute panda eye patch & glossy highlight
+      ctx.beginPath();
+      ctx.ellipse(-8, -4, 7.5, 6, -0.2, 0, Math.PI * 2);
+      ctx.ellipse(9, -4, 7.5, 6, 0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(-7, -5, 2.5, 0, Math.PI * 2);
+      ctx.arc(10, -5, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Outer cel-shaded border
+      ctx.strokeStyle = '#2D1F1A';
+      ctx.lineWidth = 4.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, ballR, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    } else {
+      // Draw Mount PNG centered on ground contact
+      const mImg = mountImages[p.mountId];
+      const mLeft = -drawW * 0.5;
+      const mTop = -drawH + 18;
+      if (mImg) {
+        ctx.drawImage(mImg, mLeft, mTop, drawW, drawH);
+      } else {
+        ctx.fillStyle = '#E2E8F0';
+        ctx.beginPath();
+        ctx.arc(0, -14, m.radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Draw Rider SVG anchored exactly to saddle_anchor
+      const pose = p.state === 'SKIDDING' || p.state === 'FALLING' || p.roarStunTimer > 0
+        ? 'panic'
+        : (p.state === 'CHARGING' || p.state === 'DASHING' ? 'charge' : 'normal');
+      const rImg = riderImages[p.riderId] && riderImages[p.riderId][pose];
+      if (rImg) {
+        const rW = drawW * m.riderScale;
+        const rH = rW * (200 / 180);
+        const ax = mLeft + m.anchor.x * drawW;
+        const ay = mTop + m.anchor.y * drawH;
+        const rLeft = ax - rW * 0.50;
+        const rTop = ay - rH * 0.825 + m.riderOffsetY * m.drawScale;
+        ctx.drawImage(rImg, rLeft, rTop, rW, rH);
+      }
     }
 
     ctx.restore();
+
+    // Orbiting golden stun stars above head when stunned by Harimau roar
+    if (p.roarStunTimer > 0 && p.state !== 'FALLING') {
+      ctx.save();
+      ctx.translate(p.x, p.y - drawH - 2 - (p.airHeight || 0));
+      for (let s = 0; s < 3; s++) {
+        const ang = time * 6.5 + (s * Math.PI * 2) / 3;
+        const sx = Math.cos(ang) * 24;
+        const sy = Math.sin(ang) * 7;
+        ctx.fillStyle = '#FACC15';
+        ctx.strokeStyle = '#2D1F1A';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        for (let pt = 0; pt < 10; pt++) {
+          const r = pt % 2 === 0 ? 7.5 : 3.4;
+          const pa = -Math.PI / 2 + (pt * Math.PI) / 5;
+          const px = sx + Math.cos(pa) * r;
+          const py = sy + Math.sin(pa) * r;
+          if (pt === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
 
     // Name tag + status badge (unflipped)
     if (p.state !== 'FALLING') {
@@ -587,7 +698,14 @@
         ctx.fillText('👟', tw / 2 + 10, -1);
       }
 
-      if (p.state === 'SKIDDING') {
+      if (p.roarStunTimer > 0) {
+        ctx.font = '900 12px system-ui, sans-serif';
+        ctx.fillStyle = '#FACC15';
+        ctx.strokeStyle = '#2D1F1A';
+        ctx.lineWidth = 3;
+        ctx.strokeText('★', -tw / 2 - 10, -1);
+        ctx.fillText('★', -tw / 2 - 10, -1);
+      } else if (p.state === 'SKIDDING') {
         ctx.font = '900 12px system-ui, sans-serif';
         ctx.fillStyle = '#FEF08A';
         ctx.strokeStyle = '#2D1F1A';

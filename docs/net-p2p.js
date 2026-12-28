@@ -84,12 +84,14 @@
         name: m.name,
         riderId: m.riderId,
         mountId: m.mountId,
+        ready: Boolean(m.ready),
         isHost: m.id === hostId,
         isBot: false
       }));
       return {
         type: 'lobby',
         code: roomCode,
+        roomName: profile.roomName || '',
         hostId,
         fillBots,
         status: world ? 'playing' : 'lobby',
@@ -276,6 +278,7 @@
             name,
             riderId,
             mountId,
+            ready: false,
             conn,
             input: GC.defaultInput()
           });
@@ -289,9 +292,17 @@
         if (!member) return;
 
         if (msg.type === 'update_loadout') {
+          const prevRider = member.riderId;
+          const prevMount = member.mountId;
           if (GC.RIDERS[msg.riderId]) member.riderId = msg.riderId;
           if (GC.MOUNTS[msg.mountId]) member.mountId = msg.mountId;
           if (typeof msg.name === 'string') member.name = sanitizeName(msg.name, member.name);
+          if (member.riderId !== prevRider || member.mountId !== prevMount) {
+            member.ready = false;
+          }
+          broadcast(serializeLobby());
+        } else if (msg.type === 'set_ready') {
+          member.ready = Boolean(msg.ready);
           broadcast(serializeLobby());
         } else if (msg.type === 'input') {
           applyInputToMember(member, msg);
@@ -326,6 +337,7 @@
           name,
           riderId,
           mountId,
+          ready: false,
           conn: null,
           input: GC.defaultInput()
         });
@@ -374,18 +386,38 @@
       if (closed || !msg || typeof msg.type !== 'string') return;
       const hostMember = members.get(hostId);
       if (msg.type === 'update_loadout' && hostMember) {
+        const prevRider = hostMember.riderId;
+        const prevMount = hostMember.mountId;
         if (GC.RIDERS[msg.riderId]) hostMember.riderId = msg.riderId;
         if (GC.MOUNTS[msg.mountId]) hostMember.mountId = msg.mountId;
         if (typeof msg.name === 'string') hostMember.name = sanitizeName(msg.name, hostMember.name);
+        if (hostMember.riderId !== prevRider || hostMember.mountId !== prevMount) {
+          hostMember.ready = false;
+        }
+        broadcast(serializeLobby());
+      } else if (msg.type === 'set_ready' && hostMember) {
+        hostMember.ready = Boolean(msg.ready);
         broadcast(serializeLobby());
       } else if (msg.type === 'toggle_bots') {
         fillBots = Boolean(msg.fillBots);
         broadcast(serializeLobby());
-      } else if (msg.type === 'start_match' || msg.type === 'rematch') {
+      } else if (msg.type === 'start_match') {
+        const allReady = members.size > 0 && Array.from(members.values()).every((m) => m.ready);
+        if (!allReady) {
+          if (handlers && handlers.onMessage) {
+            handlers.onMessage({ type: 'error', message: 'Semua pemain harus klik SIAP dulu sebelum Host bisa mulai!' });
+          }
+          return;
+        }
+        startMatch();
+      } else if (msg.type === 'rematch') {
         startMatch();
       } else if (msg.type === 'back_to_lobby') {
         stopLoop();
         world = null;
+        for (const m of members.values()) {
+          m.ready = false;
+        }
         broadcast(serializeLobby());
       } else if (msg.type === 'input' && hostMember) {
         applyInputToMember(hostMember, msg);

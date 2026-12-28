@@ -16,6 +16,29 @@ app.get('/shared/game-core.js', (_req, res) => {
 app.get('/health', (_req, res) => {
   res.json({ ok: true });
 });
+app.get('/api/rooms', (_req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Cache-Control', 'no-store');
+  const list = [];
+  for (const room of rooms.values()) {
+    if (room.members.size <= 0) continue;
+    const host = room.members.get(room.hostId);
+    list.push({
+      code: room.code,
+      roomName: room.roomName || `Room ${(host && host.name) || room.code}`,
+      hostName: (host && host.name) || 'Host',
+      playerCount: room.members.size,
+      maxPlayers: GameCore.MAX_PLAYERS,
+      status: room.world && room.world.phase !== 'match_over' ? 'playing' : 'lobby',
+      updatedAt: room.lastActiveAt || Date.now()
+    });
+  }
+  list.sort((a, b) => {
+    if (a.status !== b.status) return a.status === 'lobby' ? -1 : 1;
+    return b.updatedAt - a.updatedAt;
+  });
+  res.json({ rooms: list });
+});
 
 const ROOM_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const TICK_HZ = 30;
@@ -45,6 +68,11 @@ function sanitizeName(raw, fallback) {
   return cleaned || fallback;
 }
 
+function sanitizeRoomName(raw, fallback) {
+  const cleaned = String(raw || '').replace(/[^\w\s\-'.,!()]/g, '').trim().slice(0, 22);
+  return cleaned || fallback;
+}
+
 function sendJson(ws, payload) {
   if (ws && ws.readyState === ws.OPEN) {
     ws.send(JSON.stringify(payload));
@@ -67,12 +95,14 @@ function serializeLobby(room) {
     name: m.name,
     riderId: m.riderId,
     mountId: m.mountId,
+    ready: Boolean(m.ready),
     isHost: m.id === room.hostId,
     isBot: false
   }));
   return {
     type: 'lobby',
     code: room.code,
+    roomName: room.roomName || '',
     hostId: room.hostId,
     fillBots: room.fillBots,
     status: room.world ? 'playing' : 'lobby',
@@ -249,8 +279,10 @@ wss.on('connection', (ws) => {
       const riderId = GameCore.RIDERS[msg.riderId] ? msg.riderId : 'bocah';
       const mountId = GameCore.MOUNTS[msg.mountId] ? msg.mountId : 'domba';
       const name = sanitizeName(msg.name, GameCore.RIDERS[riderId].shortName);
+      const roomName = sanitizeRoomName(msg.roomName, `Room ${name}`);
       const room = {
         code,
+        roomName,
         hostId: client.id,
         fillBots: true,
         members: new Map(),
@@ -265,6 +297,7 @@ wss.on('connection', (ws) => {
         name,
         riderId,
         mountId,
+        ready: false,
         input: GameCore.defaultInput()
       });
       rooms.set(code, room);
@@ -303,6 +336,7 @@ wss.on('connection', (ws) => {
         name,
         riderId,
         mountId,
+        ready: false,
         input: GameCore.defaultInput()
       });
       room.lastActiveAt = Date.now();
@@ -319,9 +353,20 @@ wss.on('connection', (ws) => {
     room.lastActiveAt = Date.now();
 
     if (msg.type === 'update_loadout') {
+      const prevRider = member.riderId;
+      const prevMount = member.mountId;
       if (GameCore.RIDERS[msg.riderId]) member.riderId = msg.riderId;
       if (GameCore.MOUNTS[msg.mountId]) member.mountId = msg.mountId;
       if (typeof msg.name === 'string') member.name = sanitizeName(msg.name, member.name);
+      if (member.riderId !== prevRider || member.mountId !== prevMount) {
+        member.ready = false;
+      }
+      broadcastRoom(room, serializeLobby(room));
+      return;
+    }
+
+    if (msg.type === 'set_ready') {
+      member.ready = Boolean(msg.ready);
       broadcastRoom(room, serializeLobby(room));
       return;
     }
@@ -335,6 +380,11 @@ wss.on('connection', (ws) => {
 
     if (msg.type === 'start_match') {
       if (room.hostId !== client.id) return;
+      const allReady = room.members.size > 0 && Array.from(room.members.values()).every(m => m.ready);
+      if (!allReady) {
+        sendJson(ws, { type: 'error', message: 'Semua pemain harus klik SIAP dulu sebelum Host bisa mulai!' });
+        return;
+      }
       const ok = startMatch(room);
       if (!ok) {
         sendJson(ws, { type: 'error', message: 'Minimal butuh 2 pemain (atau aktifkan Bot AI).' });
@@ -352,6 +402,9 @@ wss.on('connection', (ws) => {
       if (room.hostId !== client.id) return;
       stopRoomLoop(room);
       room.world = null;
+      for (const m of room.members.values()) {
+        m.ready = false;
+      }
       broadcastRoom(room, serializeLobby(room));
       return;
     }

@@ -86,6 +86,24 @@
       // Petok!
       tone(680, 1080, 0.07, 'square', 0.06, 0);
       tone(980, 520, 0.09, 'square', 0.05, 0.08);
+    } else if (mountId === 'kangguru') {
+      // Energetic boing + punchy kick thump
+      tone(240, 560, 0.11, 'triangle', 0.13, 0);
+      tone(160, 68, 0.12, 'square', 0.08, 0.07);
+    } else if (mountId === 'panda') {
+      // Playful deep rolling rumble + pop
+      tone(150, 92, 0.18, 'triangle', 0.15, 0);
+      tone(280, 420, 0.09, 'sine', 0.11, 0.10);
+    } else if (mountId === 'harimau') {
+      // Fierce low roar sweep + growl burst
+      tone(195, 78, 0.28, 'sawtooth', 0.13, 0);
+      tone(130, 64, 0.26, 'square', 0.08, 0.04);
+      noiseBurst(0.24, 520, 0.11);
+    } else if (mountId === 'merak') {
+      // Sparkling high upward peacock trill
+      tone(740, 1180, 0.08, 'sine', 0.10, 0);
+      tone(980, 1480, 0.09, 'triangle', 0.09, 0.06);
+      tone(1160, 1660, 0.10, 'sine', 0.08, 0.12);
     } else {
       // Kerbau Mini mooo!
       tone(190, 155, 0.28, 'sawtooth', 0.09, 0);
@@ -124,6 +142,17 @@
   }
 
   function playSkill(mountId) {
+    if (mountId === 'harimau') {
+      tone(220, 62, 0.36, 'sawtooth', 0.18, 0);
+      noiseBurst(0.32, 460, 0.16);
+      return;
+    }
+    if (mountId === 'merak') {
+      tone(520, 1320, 0.18, 'sine', 0.12, 0);
+      noiseBurst(0.16, 2800, 0.06);
+      playAnimal(mountId);
+      return;
+    }
     tone(380, 720, 0.14, 'triangle', 0.13, 0);
     playAnimal(mountId);
   }

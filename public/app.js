@@ -7,45 +7,83 @@
 
   const urlParams = new URLSearchParams(location.search);
 
-  function normalizeWsBase(raw) {
-    const trimmed = String(raw || '').trim().replace(/\/+$/, '');
-    if (!trimmed) return '';
-    if (/^wss?:\/\//i.test(trimmed)) return trimmed;
-    if (/^https:\/\//i.test(trimmed)) return trimmed.replace(/^https:\/\//i, 'wss://');
-    if (/^http:\/\//i.test(trimmed)) return trimmed.replace(/^http:\/\//i, 'ws://');
-    return '';
+  function escapeHtml(raw) {
+    return String(raw || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
-  function resolveServerWsBase() {
+  function normalizeBaseUrls(raw) {
+    const trimmed = String(raw || '').trim().replace(/\/+$/, '');
+    if (!trimmed) return null;
+    if (/^https:\/\//i.test(trimmed)) {
+      return { httpBase: trimmed, wsBase: trimmed.replace(/^https:\/\//i, 'wss://') };
+    }
+    if (/^http:\/\//i.test(trimmed)) {
+      return { httpBase: trimmed, wsBase: trimmed.replace(/^http:\/\//i, 'ws://') };
+    }
+    if (/^wss:\/\//i.test(trimmed)) {
+      return { httpBase: trimmed.replace(/^wss:\/\//i, 'https://'), wsBase: trimmed };
+    }
+    if (/^ws:\/\//i.test(trimmed)) {
+      return { httpBase: trimmed.replace(/^ws:\/\//i, 'http://'), wsBase: trimmed };
+    }
+    return null;
+  }
+
+  function resolveServerBase() {
     const paramServer = urlParams.get('server');
     if (paramServer) {
-      const normalized = normalizeWsBase(paramServer);
-      if (normalized) return normalized;
+      const parsed = normalizeBaseUrls(paramServer);
+      if (parsed) return parsed;
     }
-    const cfgServer = window.NYEROSOT_CONFIG && window.NYEROSOT_CONFIG.serverUrl;
-    if (cfgServer) {
-      const normalized = normalizeWsBase(cfgServer);
-      if (normalized) return normalized;
-    }
+
     const forceP2P = Boolean(window.STANDALONE_OFFLINE)
-      || /(^|\.)github\.io$/i.test(location.hostname)
       || location.protocol === 'file:'
       || urlParams.get('p2p') === '1';
-    if (forceP2P) return '';
-    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    return `${proto}//${location.host}`;
+    if (forceP2P) {
+      return { httpBase: '', wsBase: '' };
+    }
+
+    const host = location.hostname || '';
+    const isLocalOrWorker = host === 'localhost'
+      || host === '127.0.0.1'
+      || host.endsWith('.workers.dev');
+    if (isLocalOrWorker) {
+      const parsed = normalizeBaseUrls(location.origin);
+      if (parsed) return parsed;
+    }
+
+    const cfgServer = window.NYEROSOT_CONFIG && window.NYEROSOT_CONFIG.serverUrl;
+    if (cfgServer) {
+      const parsed = normalizeBaseUrls(cfgServer);
+      if (parsed) return parsed;
+    }
+
+    if (/(^|\.)github\.io$/i.test(host)) {
+      return { httpBase: '', wsBase: '' };
+    }
+
+    const parsed = normalizeBaseUrls(location.origin);
+    return parsed || { httpBase: '', wsBase: '' };
   }
 
-  const serverWsBase = resolveServerWsBase();
+  const serverBase = resolveServerBase();
+  const serverHttpBase = serverBase.httpBase;
+  const serverWsBase = serverBase.wsBase;
   const useP2P = !serverWsBase;
 
   const state = {
     mode: 'solo', // 'solo' | 'online'
     screen: 'home',
+    selectStep: 'rider', // 'rider' | 'mount'
     name: (() => { try { return localStorage.getItem('nyerosot_name') || ''; } catch (_e) { return ''; } })(),
+    roomName: '',
     riderId: 'bocah',
     mountId: 'domba',
-    lobbyTab: 'rider',
     roomCode: null,
     myId: 'p_local',
     hostId: 'p_local',
@@ -53,6 +91,7 @@
     members: [],
     net: null,
     connecting: false,
+    roomPollTimer: null,
     pingMs: null,
     pingTimer: null,
     wsConnectTimer: null,
@@ -99,6 +138,7 @@
   const $ = (id) => document.getElementById(id);
   const screens = {
     home: $('screen-home'),
+    mp: $('screen-multiplayer'),
     lobby: $('screen-lobby'),
     game: $('screen-game'),
     podium: $('screen-podium')
@@ -134,14 +174,71 @@
     if (skillBtn) skillBtn.classList.remove('pressed');
   }
 
+  function showBanner(id, msg, isInfo) {
+    const el = $(id);
+    if (!el) return;
+    el.textContent = msg;
+    el.className = `status-banner${isInfo ? ' info' : ''}`;
+  }
+
+  function clearBanner(id) {
+    const el = $(id);
+    if (el) el.classList.add('hidden');
+  }
+
+  function showHomeStatus(msg, isInfo) { showBanner('home-status', msg, isInfo); }
+  function clearHomeStatus() { clearBanner('home-status'); }
+
+  function showActiveStatus(msg, isInfo) {
+    if (state.screen === 'mp') {
+      showBanner('mp-status', msg, isInfo);
+    } else if (state.screen === 'lobby') {
+      showBanner('lobby-status', msg, isInfo);
+    } else {
+      showBanner('home-status', msg, isInfo);
+    }
+  }
+
+  function clearAllStatuses() {
+    clearBanner('home-status');
+    clearBanner('mp-status');
+    clearBanner('lobby-status');
+  }
+
+  function stopRoomPolling() {
+    if (state.roomPollTimer) {
+      clearInterval(state.roomPollTimer);
+      state.roomPollTimer = null;
+    }
+  }
+
+  function startRoomPolling() {
+    stopRoomPolling();
+    if (useP2P || !serverHttpBase) return;
+    state.roomPollTimer = setInterval(() => {
+      if (state.screen === 'mp') {
+        fetchRooms(true);
+      } else {
+        stopRoomPolling();
+      }
+    }, 4000);
+  }
+
   function showScreen(name) {
     state.screen = name;
     const inGame = name === 'game';
     document.documentElement.classList.toggle('in-game', inGame);
     document.body.classList.toggle('in-game', inGame);
     Object.keys(screens).forEach((k) => {
-      screens[k].classList.toggle('hidden', k !== name);
+      if (screens[k]) screens[k].classList.toggle('hidden', k !== name);
     });
+    if (name === 'mp') {
+      if ($('mp-player-name')) $('mp-player-name').value = state.name;
+      fetchRooms(false);
+      startRoomPolling();
+    } else {
+      stopRoomPolling();
+    }
     if (inGame) {
       resizeCanvas();
       startLoop();
@@ -151,156 +248,321 @@
     }
   }
 
-  function showHomeStatus(msg, isInfo) {
-    const el = $('home-status');
-    el.textContent = msg;
-    el.className = `status-banner${isInfo ? ' info' : ''}`;
-  }
-
-  function clearHomeStatus() {
-    $('home-status').classList.add('hidden');
-  }
-
   function initHomeParade() {
     const el = $('home-parade');
     el.innerHTML = GC.MOUNT_IDS.map((id) => `<img src="${SL.getMountSrc(id)}" alt="${GC.MOUNTS[id].name}" />`).join('');
   }
 
-  // --- LOBBY UI ---
+  // --- MULTIPLAYER HUB (ROOM BROWSER) ---
+  async function fetchRooms(silent) {
+    const listEl = $('room-list');
+    const badgeEl = $('room-count-badge');
+    if (!listEl || !badgeEl) return;
+
+    if (useP2P || !serverHttpBase) {
+      badgeEl.textContent = 'Kode Invit';
+      listEl.innerHTML = '<div class="room-empty">Daftar room otomatis aktif di server online. Pakai kode invit 4 huruf di bawah!</div>';
+      return;
+    }
+
+    if (!silent) {
+      listEl.innerHTML = '<div class="room-empty">Memuat daftar room...</div>';
+    }
+
+    try {
+      const resp = await fetch(`${serverHttpBase}/api/rooms`, { cache: 'no-store' });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      const data = await resp.json();
+      renderRoomList(Array.isArray(data.rooms) ? data.rooms : []);
+    } catch (_e) {
+      if (!silent) {
+        badgeEl.textContent = 'Offline';
+        listEl.innerHTML = '<div class="room-empty">Belum bisa memuat daftar room. Coba tekan ↻ atau masukkan kode invit.</div>';
+      }
+    }
+  }
+
+  function renderRoomList(rooms) {
+    const listEl = $('room-list');
+    const badgeEl = $('room-count-badge');
+    if (!listEl || !badgeEl) return;
+
+    badgeEl.textContent = `${rooms.length} room`;
+    if (!rooms.length) {
+      listEl.innerHTML = '<div class="room-empty">Belum ada room terbuka. Jadi Host pertama yuk!</div>';
+      return;
+    }
+
+    listEl.innerHTML = rooms.map((rm) => {
+      const isPlaying = rm.status === 'playing';
+      const isFull = rm.playerCount >= (rm.maxPlayers || 4);
+      const disabled = isPlaying || isFull;
+      const btnText = isPlaying ? 'Main' : isFull ? 'Penuh' : 'Gabung';
+      const btnClass = disabled ? 'btn btn-sm' : 'btn btn-success btn-sm';
+      return `
+        <div class="room-item${isPlaying ? ' playing' : ''}">
+          <div class="room-item-info">
+            <div class="room-item-name">${escapeHtml(rm.roomName || ('Room ' + rm.hostName))}</div>
+            <div class="room-item-sub">★ ${escapeHtml(rm.hostName || 'Host')} • Kode ${escapeHtml(rm.code)}</div>
+          </div>
+          <div class="room-item-right">
+            <span class="room-cap-pill">${rm.playerCount}/${rm.maxPlayers || 4}</span>
+            <button type="button" class="${btnClass}" data-join-code="${escapeHtml(rm.code)}"${disabled ? ' disabled' : ''}>${btnText}</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    listEl.querySelectorAll('[data-join-code]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        SFX.unlock();
+        SFX.playClick();
+        const code = btn.dataset.joinCode;
+        if (code) joinOnlineRoom(code);
+      });
+    });
+  }
+
+  // --- PORTRAIT HERO PROFILE LOBBY (2-STEP) ---
+  function starsText(count) {
+    const n = Math.max(1, Math.min(5, count || 4));
+    return '★'.repeat(n) + '☆'.repeat(5 - n);
+  }
+
+  function renderHeroPreviewContent() {
+    const holder = $('preview-pair-holder');
+    if (!holder) return;
+    if (state.selectStep === 'rider') {
+      holder.innerHTML = `<div style="width:128px;height:138px;">${SL.renderRiderSvg(state.riderId, state.previewPose, 'w-full-h-full')}</div>`;
+    } else {
+      holder.innerHTML = SL.renderCompositeHtml(state.riderId, state.mountId, state.previewPose, 108);
+    }
+  }
+
   function renderLobby() {
     const isOnline = state.mode === 'online';
     const isHost = !isOnline || state.hostId === state.myId;
-    $('lobby-mode-badge').textContent = isOnline ? `ROOM: ${state.roomCode}` : 'SOLO vs 3 BOT';
-    $('btn-copy-link').classList.toggle('hidden', !isOnline);
-    $('bot-fill-row').classList.toggle('hidden', !isOnline);
-    $('toggle-bots').checked = state.fillBots;
-    $('toggle-bots').disabled = !isHost;
-    $('btn-start-game').disabled = !isHost;
-    $('btn-start-game').textContent = isHost ? 'Mulai Main!' : 'Menunggu Host Memulai...';
+    const isStep1 = state.selectStep === 'rider';
 
-    // Preview
     const r = GC.RIDERS[state.riderId];
     const m = GC.MOUNTS[state.mountId];
-    $('preview-combo-tag').textContent = `${r.shortName} + ${m.name}`;
-    $('preview-pair-holder').innerHTML = SL.renderCompositeHtml(state.riderId, state.mountId, state.previewPose, 102);
 
-    // Tabs
-    $('tab-rider').classList.toggle('active', state.lobbyTab === 'rider');
-    $('tab-mount').classList.toggle('active', state.lobbyTab === 'mount');
-    $('picker-rider-panel').classList.toggle('hidden', state.lobbyTab !== 'rider');
-    $('picker-mount-panel').classList.toggle('hidden', state.lobbyTab !== 'mount');
+    // Top bar
+    $('lobby-step-badge').textContent = isStep1 ? '1/2 KARAKTER' : '2/2 HEWAN';
+    $('lobby-room-pill').textContent = isOnline && state.roomCode ? state.roomCode : '';
+    $('lobby-room-pill').classList.toggle('hidden', !isOnline || !state.roomCode);
+    $('btn-copy-link').classList.toggle('hidden', !isOnline || !state.roomCode);
 
-    // Rider grid
-    $('rider-pick-grid').innerHTML = GC.RIDER_IDS.map((id) => {
-      const item = GC.RIDERS[id];
-      const sel = id === state.riderId ? ' selected' : '';
-      return `
-        <button type="button" class="pick-card${sel}" data-rider="${id}">
-          <div class="rider-thumb">${SL.renderRiderSvg(id, 'normal', 'w-full-h-full')}</div>
-          <div class="pick-title">${item.name}</div>
-          <div class="pick-sub" style="color:${item.color};font-weight:800;">${item.slotLabel}</div>
-        </button>
+    // Hero Card theme & identity
+    const cardEl = $('hero-profile-card');
+    const theme = isStep1 ? (r.theme || ['#EF4444', '#991B1B']) : (m.theme || ['#38BDF8', '#0369A1']);
+    const bannerBg = isStep1 ? (r.bannerBg || '#FFE066') : (m.bannerBg || '#FFE066');
+    cardEl.style.setProperty('--card-from', theme[0]);
+    cardEl.style.setProperty('--card-to', theme[1]);
+    cardEl.style.setProperty('--banner-bg', bannerBg);
+
+    $('hero-name-banner').textContent = isStep1 ? r.name : m.name;
+    $('hero-role-badge').textContent = isStep1 ? (r.role || r.slotLabel) : m.role;
+    $('hero-stars').textContent = starsText(isStep1 ? r.stars : m.stars);
+    $('hero-desc').textContent = isStep1 ? r.desc : `${r.shortName} menaiki ${m.name} — klik kartu di bawah untuk ganti!`;
+    renderHeroPreviewContent();
+
+    // Slanted dark HUD panel inside hero card
+    const hudPanel = $('hero-hud-panel');
+    if (isStep1) {
+      hudPanel.innerHTML = `
+        <div class="expr-row">
+          <div class="expr-tile">
+            <div class="expr-tile-svg">${SL.renderRiderSvg(state.riderId, 'normal', 'w-full-h-full')}</div>
+            <span class="expr-tile-label">Santai</span>
+          </div>
+          <div class="expr-tile">
+            <div class="expr-tile-svg">${SL.renderRiderSvg(state.riderId, 'charge', 'w-full-h-full')}</div>
+            <span class="expr-tile-label">Dorong</span>
+          </div>
+          <div class="expr-tile">
+            <div class="expr-tile-svg">${SL.renderRiderSvg(state.riderId, 'panic', 'w-full-h-full')}</div>
+            <span class="expr-tile-label">Nyerosot!</span>
+          </div>
+        </div>
       `;
-    }).join('');
-    $('rider-pick-grid').querySelectorAll('[data-rider]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        SFX.playClick();
-        state.riderId = btn.dataset.rider;
-        syncLoadout();
-        renderLobby();
-      });
-    });
-    $('rider-pick-info').innerHTML = `<strong>${r.name}:</strong> ${r.desc}`;
-
-    // Mount grid
-    $('mount-pick-grid').innerHTML = GC.MOUNT_IDS.map((id) => {
-      const item = GC.MOUNTS[id];
-      const sel = id === state.mountId ? ' selected' : '';
-      return `
-        <button type="button" class="pick-card${sel}" data-mount="${id}">
-          <img src="${SL.getMountSrc(id)}" alt="${item.name}" />
-          <div class="pick-title">${item.name}</div>
-          <div class="pick-sub">${item.role.split('/')[0].trim()}</div>
-        </button>
+    } else {
+      const statBar = (label, v, danger) => `
+        <div class="stat-row">
+          <span class="stat-label">${label}</span>
+          <div class="stat-track"><div class="stat-fill${danger ? ' danger' : ''}" style="width:${(v / 5) * 100}%"></div></div>
+          <span class="stat-val">${v}</span>
+        </div>
       `;
-    }).join('');
-    $('mount-pick-grid').querySelectorAll('[data-mount]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        state.mountId = btn.dataset.mount;
-        SFX.playAnimal(state.mountId);
-        syncLoadout();
-        renderLobby();
+      hudPanel.innerHTML = `
+        <div class="skill-showcase">
+          <div class="skill-icon-box">${m.skillIcon || '⚡'}</div>
+          <div class="skill-info">
+            <div class="skill-name">SKILL: ${escapeHtml(m.skillName)}</div>
+            <div class="skill-desc">${escapeHtml(m.skillDesc)}</div>
+          </div>
+        </div>
+        <div class="stat-grid-2x2">
+          ${statBar('Massa', m.bars.massa, false)}
+          ${statBar('Power', m.bars.power, false)}
+          ${statBar('Grip', m.bars.grip, false)}
+          ${statBar('Selip', m.bars.slip, true)}
+        </div>
+      `;
+    }
+
+    // Roster Panels toggle
+    $('picker-rider-panel').classList.toggle('hidden', !isStep1);
+    $('picker-mount-panel').classList.toggle('hidden', isStep1);
+
+    if (isStep1) {
+      $('rider-pick-grid').innerHTML = GC.RIDER_IDS.map((id) => {
+        const item = GC.RIDERS[id];
+        const sel = id === state.riderId ? ' selected' : '';
+        return `
+          <button type="button" class="pick-card${sel}" data-rider="${id}">
+            <div class="rider-thumb">${SL.renderRiderSvg(id, 'normal', 'w-full-h-full')}</div>
+            <div class="pick-title">${escapeHtml(item.shortName)}</div>
+          </button>
+        `;
+      }).join('');
+      $('rider-pick-grid').querySelectorAll('[data-rider]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          SFX.unlock();
+          SFX.playClick();
+          state.riderId = btn.dataset.rider;
+          state.previewPose = 'normal';
+          syncLoadout();
+          renderLobby();
+        });
       });
-    });
+    } else {
+      $('mount-pick-grid').innerHTML = GC.MOUNT_IDS.map((id) => {
+        const item = GC.MOUNTS[id];
+        const sel = id === state.mountId ? ' selected' : '';
+        const shortLabel = item.name.replace('Burung ', '').replace('Kerbau ', 'Kerbau');
+        return `
+          <button type="button" class="pick-card${sel}" data-mount="${id}">
+            <img src="${SL.getMountSrc(id)}" alt="${escapeHtml(item.name)}" />
+            <div class="pick-title">${escapeHtml(shortLabel)}</div>
+          </button>
+        `;
+      }).join('');
+      $('mount-pick-grid').querySelectorAll('[data-mount]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          SFX.unlock();
+          state.mountId = btn.dataset.mount;
+          state.previewPose = 'normal';
+          SFX.playAnimal(state.mountId);
+          syncLoadout();
+          renderLobby();
+        });
+      });
+    }
 
-    const statBar = (label, v, danger) => `
-      <div class="stat-row">
-        <span class="stat-label">${label}</span>
-        <div class="stat-track"><div class="stat-fill${danger ? ' danger' : ''}" style="width:${(v / 5) * 100}%"></div></div>
-        <strong style="width:14px;text-align:right;">${v}</strong>
-      </div>
-    `;
-    $('mount-pick-info').innerHTML = `
-      ${statBar('Massa', m.bars.massa, false)}
-      ${statBar('Power', m.bars.power, false)}
-      ${statBar('Grip', m.bars.grip, false)}
-      ${statBar('Risiko Selip', m.bars.slip, true)}
-      <div style="margin-top:6px;padding-top:6px;border-top:1px solid #CBD5E1;">
-        <strong>SKILL (${m.skillName}):</strong> ${m.skillDesc}
-      </div>
-    `;
-
-    // 4 slots summary
-    const slots = [];
+    // Multiplayer roster & Ready states
+    const slotsWrap = $('lobby-slots-wrap');
+    slotsWrap.classList.toggle('hidden', !isOnline);
     if (isOnline) {
+      const slots = [];
       for (const mem of state.members) {
+        const mInfo = GC.MOUNTS[mem.mountId];
         slots.push({
           color: GC.PLAYER_COLORS[mem.slot % 4],
-          label: `${mem.name}${mem.isHost ? ' ★' : ''} (${GC.MOUNTS[mem.mountId].name})`
+          label: `${mem.name}${mem.isHost ? ' ★' : ''}`,
+          sub: mInfo ? mInfo.name : '',
+          badgeClass: mem.ready ? 'ready-pill is-ready' : 'ready-pill',
+          badgeText: mem.ready ? 'SIAP ✓' : 'Pilih...'
         });
       }
       if (state.fillBots) {
         let bIdx = 1;
         while (slots.length < 4) {
-          slots.push({ color: GC.PLAYER_COLORS[slots.length % 4], label: `Bot ${bIdx++} (AI)` });
+          slots.push({
+            color: GC.PLAYER_COLORS[slots.length % 4],
+            label: `Bot ${bIdx++}`,
+            sub: 'AI',
+            badgeClass: 'ready-pill is-bot',
+            badgeText: 'BOT'
+          });
         }
       }
-    } else {
-      slots.push({ color: GC.PLAYER_COLORS[0], label: `${state.name || r.shortName} (Kamu)` });
-      for (let i = 1; i < 4; i++) {
-        slots.push({ color: GC.PLAYER_COLORS[i], label: `Bot AI ${i}` });
+      $('lobby-slots').innerHTML = slots.map((s) => `
+        <div class="slot-chip">
+          <div class="slot-left">
+            <span class="slot-dot" style="background:${s.color}"></span>
+            <span class="slot-text">${escapeHtml(s.label)}</span>
+          </div>
+          <span class="${s.badgeClass}">${s.badgeText}</span>
+        </div>
+      `).join('');
+
+      $('bot-fill-row').classList.toggle('hidden', isStep1 || !isHost);
+      $('toggle-bots').checked = state.fillBots;
+      $('toggle-bots').disabled = !isHost;
+    }
+
+    // Action bar toggle
+    $('lobby-actions-step1').classList.toggle('hidden', !isStep1);
+    $('lobby-actions-step2').classList.toggle('hidden', isStep1);
+
+    if (!isStep1) {
+      const readyBtn = $('btn-ready-toggle');
+      const startBtn = $('btn-start-game');
+      const myMem = state.members.find((x) => x.id === state.myId);
+      const myReady = Boolean(myMem && myMem.ready);
+      const totalHumans = state.members.length;
+      const readyCount = state.members.filter((x) => x.ready).length;
+      const allReady = totalHumans > 0 && readyCount === totalHumans;
+
+      if (!isOnline) {
+        readyBtn.classList.add('hidden');
+        startBtn.classList.remove('hidden');
+        startBtn.disabled = false;
+        startBtn.textContent = 'Mulai Main!';
+      } else {
+        readyBtn.classList.remove('hidden');
+        readyBtn.textContent = myReady ? 'Batal Siap' : 'Siap!';
+        readyBtn.classList.toggle('btn-ready-active', myReady);
+
+        if (isHost) {
+          startBtn.classList.remove('hidden');
+          startBtn.disabled = !allReady;
+          startBtn.textContent = allReady ? 'Mulai Main!' : `Tunggu (${readyCount}/${totalHumans})`;
+        } else {
+          startBtn.classList.add('hidden');
+        }
       }
     }
-    $('lobby-slots').innerHTML = slots.map((s) => `
-      <div class="slot-chip">
-        <span class="slot-dot" style="background:${s.color}"></span>
-        <span class="slot-text">${s.label}</span>
-      </div>
-    `).join('');
   }
 
   function triggerPreviewPop() {
-    SFX.playAnimal(state.mountId);
+    if (state.selectStep === 'mount') {
+      SFX.playAnimal(state.mountId);
+    } else {
+      SFX.playClick();
+    }
     const holder = $('preview-pair-holder');
+    if (!holder) return;
     holder.classList.remove('pop');
     void holder.offsetWidth;
     holder.classList.add('pop');
     const poses = ['charge', 'panic', 'normal'];
     state.previewPose = poses[(poses.indexOf(state.previewPose) + 1) % poses.length];
-    holder.innerHTML = SL.renderCompositeHtml(state.riderId, state.mountId, state.previewPose, 102);
+    renderHeroPreviewContent();
     if (state.previewPoseTimer) clearTimeout(state.previewPoseTimer);
     state.previewPoseTimer = setTimeout(() => {
       state.previewPose = 'normal';
       if (state.screen === 'lobby') {
-        $('preview-pair-holder').innerHTML = SL.renderCompositeHtml(state.riderId, state.mountId, 'normal', 102);
+        renderHeroPreviewContent();
       }
     }, 900);
   }
 
   function setConnecting(val) {
     state.connecting = Boolean(val);
-    $('btn-create-room').disabled = state.connecting;
-    $('btn-join-room').disabled = state.connecting;
+    if ($('btn-create-room')) $('btn-create-room').disabled = state.connecting;
+    if ($('btn-join-room')) $('btn-join-room').disabled = state.connecting;
   }
 
   function updatePingHud() {
@@ -385,19 +647,24 @@
       state.mode = 'online';
       state.roomCode = msg.code;
       state.myId = msg.playerId;
-      clearHomeStatus();
+      state.selectStep = 'rider';
+      clearAllStatuses();
       showScreen('lobby');
     } else if (msg.type === 'lobby') {
       state.roomCode = msg.code;
+      state.roomName = msg.roomName || '';
       state.hostId = msg.hostId;
       state.fillBots = Boolean(msg.fillBots);
       state.members = msg.members || [];
       if (state.screen === 'game' || state.screen === 'podium') {
+        state.selectStep = 'mount';
+        clearBanner('lobby-status');
         showScreen('lobby');
       }
       renderLobby();
     } else if (msg.type === 'match_start') {
       resetVisualEffects();
+      clearAllStatuses();
       state.lastSentIdle = false;
       state.lastSentCharging = false;
       state.renderState = msg.state;
@@ -413,7 +680,7 @@
       }
     } else if (msg.type === 'error') {
       setConnecting(false);
-      showHomeStatus(msg.message || 'Terjadi kesalahan.', false);
+      showActiveStatus(msg.message || 'Terjadi kesalahan.', false);
     }
   }
 
@@ -423,13 +690,13 @@
     state.pingMs = null;
     state.net = null;
     updatePingHud();
-    if (state.mode === 'online' && state.screen !== 'home') {
-      showHomeStatus(reason || 'Koneksi ke room terputus.', false);
+    if (state.mode === 'online' && state.screen !== 'home' && state.screen !== 'mp') {
       state.mode = 'solo';
       state.roomCode = null;
-      showScreen('home');
+      showScreen('mp');
+      showBanner('mp-status', reason || 'Koneksi ke room terputus.', false);
     } else if (reason) {
-      showHomeStatus(reason, false);
+      showActiveStatus(reason, false);
     }
   }
 
@@ -453,7 +720,7 @@
     state.wsConnectTimer = setTimeout(() => {
       if (!opened && state.net === adapter) {
         disconnectOnline();
-        showHomeStatus('Koneksi ke server habis waktu. Coba lagi ya.', false);
+        showActiveStatus('Koneksi ke server habis waktu. Coba lagi ya.', false);
       }
     }, 10000);
 
@@ -475,7 +742,7 @@
     ws.onerror = () => {
       if (state.net !== adapter) return;
       setConnecting(false);
-      showHomeStatus('Gagal terhubung ke server mabar. Coba lagi atau main Solo vs 3 Bot.', false);
+      showActiveStatus('Gagal terhubung ke server mabar. Coba lagi atau main Solo vs 3 Bot.', false);
     };
     ws.onclose = () => {
       if (state.net === adapter) {
@@ -493,33 +760,39 @@
     };
   }
 
-  function createOnlineRoom() {
+  function createOnlineRoom(roomNameRaw) {
     if (state.connecting) return;
-    const profile = { name: state.name, riderId: state.riderId, mountId: state.mountId };
+    const profile = {
+      name: state.name,
+      roomName: roomNameRaw || '',
+      riderId: state.riderId,
+      mountId: state.mountId
+    };
     if (useP2P) {
       if (!window.P2PNet || !window.P2PNet.isAvailable()) {
-        showHomeStatus('Fitur mabar belum siap dimuat. Muat ulang halaman lalu coba lagi.', false);
+        showBanner('mp-status', 'Fitur mabar belum siap dimuat. Muat ulang halaman lalu coba lagi.', false);
         return;
       }
       disconnectOnline();
       setConnecting(true);
-      showHomeStatus('Membuat room online...', true);
+      showBanner('mp-status', 'Membuat room online...', true);
       state.net = window.P2PNet.createRoom(profile, {
         onMessage: handleNetMessage,
         onError: (msg) => {
           disconnectOnline();
-          showHomeStatus(msg, false);
+          showBanner('mp-status', msg, false);
         },
         onClose: handleNetClose
       });
       return;
     }
 
-    showHomeStatus('Membuat room online...', true);
+    showBanner('mp-status', 'Membuat room online...', true);
     connectWebSocket('?action=create', (net) => {
       net.send({
         type: 'create_room',
         name: profile.name,
+        roomName: profile.roomName,
         riderId: profile.riderId,
         mountId: profile.mountId
       });
@@ -531,24 +804,24 @@
     const profile = { name: state.name, riderId: state.riderId, mountId: state.mountId };
     if (useP2P) {
       if (!window.P2PNet || !window.P2PNet.isAvailable()) {
-        showHomeStatus('Fitur mabar belum siap dimuat. Muat ulang halaman lalu coba lagi.', false);
+        showBanner('mp-status', 'Fitur mabar belum siap dimuat. Muat ulang halaman lalu coba lagi.', false);
         return;
       }
       disconnectOnline();
       setConnecting(true);
-      showHomeStatus(`Menghubungkan ke room ${code}...`, true);
+      showBanner('mp-status', `Menghubungkan ke room ${code}...`, true);
       state.net = window.P2PNet.joinRoom(code, profile, {
         onMessage: handleNetMessage,
         onError: (msg) => {
           disconnectOnline();
-          showHomeStatus(msg, false);
+          showBanner('mp-status', msg, false);
         },
         onClose: handleNetClose
       });
       return;
     }
 
-    showHomeStatus(`Menghubungkan ke room ${code}...`, true);
+    showBanner('mp-status', `Menghubungkan ke room ${code}...`, true);
     connectWebSocket(`?action=join&room=${encodeURIComponent(code)}`, (net) => {
       net.send({
         type: 'join_room',
@@ -665,11 +938,14 @@
       addFloatText(evt.x, evt.y - 38, 'NYEROSOT!', '#BAE6FD', 0.96);
     } else if (evt.type === 'skill') {
       SFX.playSkill(evt.mountId);
-      addFloatText(evt.x, evt.y - 52, evt.label || 'SKILL!', '#6EE7B7', 1.02);
+      addFloatText(evt.x, evt.y - 52, evt.label || 'SKILL!', evt.color || '#6EE7B7', 1.06);
       if (evt.radius) {
-        state.shockwaves.push({ x: evt.x, y: evt.y, r: 16, maxR: evt.radius, life: 0.35, maxLife: 0.35, color: '#FACC15' });
+        state.shockwaves.push({ x: evt.x, y: evt.y, r: 16, maxR: evt.radius, life: 0.35, maxLife: 0.35, color: evt.color || '#FACC15' });
       }
-      addParticles(evt.x, evt.y, 12, '#A7F3D0', 60, 170, 5);
+      addParticles(evt.x, evt.y, 14, evt.color || '#A7F3D0', 60, 175, 5);
+    } else if (evt.type === 'stun') {
+      addFloatText(evt.x, evt.y - 56, 'STUN!', '#FACC15', 1.15);
+      addParticles(evt.x, evt.y - 16, 10, '#FDE047', 50, 140, 4.5);
     } else if (evt.type === 'powerup_pick') {
       SFX.playPowerup();
       addFloatText(evt.x, evt.y - 40, evt.kind === 'chili' ? 'CABAI! +POWER' : 'ANTI-SELIP!', evt.kind === 'chili' ? '#FB923C' : '#38BDF8', 1.05);
@@ -1457,13 +1733,21 @@
   }
 
   // --- WIRE BUTTONS ---
+  function setSharedName(val) {
+    state.name = String(val || '').trim().slice(0, 14);
+    try { localStorage.setItem('nyerosot_name', state.name); } catch (_e) {}
+    if ($('player-name') && $('player-name').value !== val) $('player-name').value = val;
+    if ($('mp-player-name') && $('mp-player-name').value !== val) $('mp-player-name').value = val;
+  }
+
   function wireUi() {
     const nameInput = $('player-name');
+    const mpNameInput = $('mp-player-name');
     nameInput.value = state.name;
-    nameInput.addEventListener('input', () => {
-      state.name = nameInput.value.trim().slice(0, 14);
-      try { localStorage.setItem('nyerosot_name', state.name); } catch (_e) {}
-    });
+    mpNameInput.value = state.name;
+
+    nameInput.addEventListener('input', () => setSharedName(nameInput.value));
+    mpNameInput.addEventListener('input', () => setSharedName(mpNameInput.value));
 
     $('btn-solo').addEventListener('click', () => {
       SFX.unlock();
@@ -1472,15 +1756,37 @@
       state.mode = 'solo';
       state.myId = 'p_local';
       state.hostId = 'p_local';
-      clearHomeStatus();
+      state.selectStep = 'rider';
+      state.previewPose = 'normal';
+      clearAllStatuses();
       renderLobby();
       showScreen('lobby');
+    });
+
+    $('btn-open-mp').addEventListener('click', () => {
+      SFX.unlock();
+      SFX.playClick();
+      clearAllStatuses();
+      showScreen('mp');
+    });
+
+    $('btn-mp-back').addEventListener('click', () => {
+      SFX.playClick();
+      clearAllStatuses();
+      showScreen('home');
+    });
+
+    $('btn-refresh-rooms').addEventListener('click', () => {
+      SFX.unlock();
+      SFX.playClick();
+      fetchRooms(false);
     });
 
     $('btn-create-room').addEventListener('click', () => {
       SFX.unlock();
       SFX.playClick();
-      createOnlineRoom();
+      const customRoomName = $('room-name-input') ? $('room-name-input').value.trim().slice(0, 22) : '';
+      createOnlineRoom(customRoomName);
     });
 
     $('btn-join-room').addEventListener('click', () => {
@@ -1488,7 +1794,7 @@
       SFX.playClick();
       const code = $('join-code').value.toUpperCase().trim();
       if (code.length !== 4) {
-        showHomeStatus('Masukkan kode room 4 huruf dulu ya.', false);
+        showBanner('mp-status', 'Masukkan kode room 4 huruf dulu ya.', false);
         return;
       }
       joinOnlineRoom(code);
@@ -1496,13 +1802,17 @@
 
     $('btn-lobby-back').addEventListener('click', () => {
       SFX.playClick();
-      if (state.mode === 'online' && state.net) {
-        state.net.send({ type: 'leave_room' });
+      clearAllStatuses();
+      if (state.mode === 'online') {
+        if (state.net) {
+          state.net.send({ type: 'leave_room' });
+        }
+        disconnectOnline();
+        state.mode = 'solo';
+        state.roomCode = null;
+        showScreen('mp');
+        return;
       }
-      disconnectOnline();
-      state.mode = 'solo';
-      state.roomCode = null;
-      clearHomeStatus();
       showScreen('home');
     });
 
@@ -1511,15 +1821,37 @@
       triggerPreviewPop();
     });
 
-    $('tab-rider').addEventListener('click', () => {
-      SFX.playClick();
-      state.lobbyTab = 'rider';
+    $('hero-stage-tap').addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      SFX.unlock();
+      triggerPreviewPop();
+    });
+
+    $('btn-next-mount').addEventListener('click', () => {
+      SFX.unlock();
+      state.selectStep = 'mount';
+      state.previewPose = 'normal';
+      SFX.playAnimal(state.mountId);
+      clearBanner('lobby-status');
       renderLobby();
     });
-    $('tab-mount').addEventListener('click', () => {
+
+    $('btn-prev-rider').addEventListener('click', () => {
+      SFX.unlock();
       SFX.playClick();
-      state.lobbyTab = 'mount';
+      state.selectStep = 'rider';
+      state.previewPose = 'normal';
       renderLobby();
+    });
+
+    $('btn-ready-toggle').addEventListener('click', () => {
+      SFX.unlock();
+      SFX.playClick();
+      if (state.mode !== 'online' || !state.net) return;
+      const myMem = state.members.find((x) => x.id === state.myId);
+      const nextReady = !(myMem && myMem.ready);
+      clearBanner('lobby-status');
+      state.net.send({ type: 'set_ready', ready: nextReady });
     });
 
     $('toggle-bots').addEventListener('change', (ev) => {
@@ -1536,13 +1868,15 @@
       const url = `${location.origin}${location.pathname}?${shareParams.toString()}`;
       try {
         await navigator.clipboard.writeText(url);
-        $('btn-copy-link').textContent = 'Link Disalin! Kirim ke Teman';
+        $('btn-copy-link').textContent = '✓';
+        showBanner('lobby-status', `Link undangan disalin! (Kode: ${state.roomCode})`, true);
       } catch (_e) {
-        $('btn-copy-link').textContent = `Kode: ${state.roomCode}`;
+        $('btn-copy-link').textContent = '!';
+        showBanner('lobby-status', `Salin kode ini ke teman: ${state.roomCode}`, true);
       }
       setTimeout(() => {
-        $('btn-copy-link').textContent = 'Salin Link Room';
-      }, 2200);
+        if ($('btn-copy-link')) $('btn-copy-link').textContent = '🔗';
+      }, 1800);
     });
 
     $('btn-start-game').addEventListener('click', () => {
@@ -1551,6 +1885,11 @@
       if (state.mode === 'solo') {
         startSoloMatch();
       } else if (state.net) {
+        const allReady = state.members.length > 0 && state.members.every((x) => x.ready);
+        if (!allReady) {
+          showBanner('lobby-status', 'Semua pemain harus klik SIAP dulu sebelum Host bisa mulai!', false);
+          return;
+        }
         state.net.send({ type: 'start_match' });
       }
     });
@@ -1571,11 +1910,12 @@
           disconnectOnline();
           state.mode = 'solo';
           state.roomCode = null;
-          clearHomeStatus();
-          showScreen('home');
+          clearAllStatuses();
+          showScreen('mp');
           return;
         }
       }
+      state.selectStep = 'mount';
       renderLobby();
       showScreen('lobby');
     });
@@ -1595,6 +1935,7 @@
       if (state.mode === 'online' && state.net) {
         state.net.send({ type: 'back_to_lobby' });
       } else {
+        state.selectStep = 'rider';
         renderLobby();
         showScreen('lobby');
       }
@@ -1607,13 +1948,14 @@
   setupControls();
   SL.preloadAssets();
 
-  // Auto-fill room code from ?room=XXXX link (works on GitHub Pages too!)
+  // Auto-open Multiplayer Hub with room code pre-filled from ?room=XXXX invite link
   const autoRoom = urlParams.get('room');
   if (autoRoom) {
     const cleanCode = autoRoom.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
     if (cleanCode.length === 4) {
       $('join-code').value = cleanCode;
-      showHomeStatus(`Kode room ${cleanCode} siap! Isi namamu lalu tekan GABUNG.`, true);
+      showScreen('mp');
+      showBanner('mp-status', `Kode room ${cleanCode} siap! Pastikan namamu terisi lalu klik GABUNG.`, true);
     }
   }
 })();

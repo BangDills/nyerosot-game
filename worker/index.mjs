@@ -7,6 +7,7 @@ const ROOM_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const TICK_HZ = 30;
 const TICK_DT = 1 / TICK_HZ;
 const BOT_NAMES = ['Bot Udin', 'Bot Siti', 'Bot Budi', 'Bot Rina'];
+const DIR_TTL_MS = 20 * 60 * 1000;
 
 function makeRoomCode() {
   let code = '';
@@ -22,6 +23,11 @@ function makePlayerId() {
 
 function sanitizeName(raw, fallback) {
   const cleaned = String(raw || '').replace(/[^\w\s\-'.]/g, '').trim().slice(0, 14);
+  return cleaned || fallback;
+}
+
+function sanitizeRoomName(raw, fallback) {
+  const cleaned = String(raw || '').replace(/[^\w\s\-'.,!()]/g, '').trim().slice(0, 22);
   return cleaned || fallback;
 }
 
@@ -44,6 +50,18 @@ function wsErrorResponse(message) {
     // Ignore close errors
   }
   return new Response(null, { status: 101, webSocket: client });
+}
+
+function corsJson(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET, OPTIONS',
+      'Cache-Control': 'no-store'
+    }
+  });
 }
 
 function buildPlayerDefs(membersMap, fillBots) {
@@ -83,6 +101,94 @@ function buildPlayerDefs(membersMap, fillBots) {
   return defs;
 }
 
+export class RoomDirectory extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.ctx = ctx;
+    this.env = env;
+    this.rooms = {};
+
+    this.ctx.blockConcurrencyWhile(async () => {
+      const stored = await this.ctx.storage.get('rooms');
+      if (stored && typeof stored === 'object') {
+        this.rooms = stored;
+      }
+    });
+  }
+
+  pruneStale() {
+    const now = Date.now();
+    let changed = false;
+    for (const [code, info] of Object.entries(this.rooms)) {
+      if (!info || info.playerCount <= 0 || now - (info.updatedAt || 0) > DIR_TTL_MS) {
+        delete this.rooms[code];
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+
+    if (request.method === 'POST' && url.pathname === '/upsert') {
+      let body;
+      try {
+        body = await request.json();
+      } catch (_e) {
+        return new Response('bad json', { status: 400 });
+      }
+      if (!body || !body.code) return new Response('missing code', { status: 400 });
+      this.pruneStale();
+      const code = String(body.code).toUpperCase().slice(0, 4);
+      const playerCount = Math.max(0, Number(body.playerCount) || 0);
+      if (playerCount <= 0) {
+        delete this.rooms[code];
+      } else {
+        this.rooms[code] = {
+          code,
+          roomName: sanitizeRoomName(body.roomName, `Room ${body.hostName || code}`),
+          hostName: sanitizeName(body.hostName, 'Host'),
+          playerCount,
+          maxPlayers: Number(body.maxPlayers) || GC.MAX_PLAYERS,
+          status: body.status === 'playing' ? 'playing' : 'lobby',
+          updatedAt: Number(body.updatedAt) || Date.now()
+        };
+      }
+      await this.ctx.storage.put('rooms', this.rooms);
+      return corsJson({ ok: true });
+    }
+
+    if (request.method === 'POST' && url.pathname === '/remove') {
+      let body;
+      try {
+        body = await request.json();
+      } catch (_e) {
+        return new Response('bad json', { status: 400 });
+      }
+      const code = body && body.code ? String(body.code).toUpperCase().slice(0, 4) : '';
+      if (code && this.rooms[code]) {
+        delete this.rooms[code];
+        await this.ctx.storage.put('rooms', this.rooms);
+      }
+      return corsJson({ ok: true });
+    }
+
+    if (request.method === 'GET' && url.pathname === '/list') {
+      if (this.pruneStale()) {
+        await this.ctx.storage.put('rooms', this.rooms);
+      }
+      const list = Object.values(this.rooms).sort((a, b) => {
+        if (a.status !== b.status) return a.status === 'lobby' ? -1 : 1;
+        return (b.updatedAt || 0) - (a.updatedAt || 0);
+      });
+      return corsJson({ rooms: list });
+    }
+
+    return new Response('Not found', { status: 404 });
+  }
+}
+
 export class GameRoom extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -98,6 +204,45 @@ export class GameRoom extends DurableObject {
     this.ctx.blockConcurrencyWhile(async () => {
       await this.rehydrate();
     });
+  }
+
+  getDirectoryStub() {
+    if (!this.env.ROOM_DIRECTORY) return null;
+    const id = this.env.ROOM_DIRECTORY.idFromName('global-lobby');
+    return this.env.ROOM_DIRECTORY.get(id, { locationHint: 'apac' });
+  }
+
+  async syncDirectory(removeCode) {
+    const stub = this.getDirectoryStub();
+    if (!stub) return;
+    try {
+      if (removeCode || !this.meta || this.members.size === 0) {
+        const code = removeCode || (this.meta && this.meta.code) || '';
+        if (!code) return;
+        await stub.fetch('https://directory/remove', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code })
+        });
+        return;
+      }
+      const host = this.members.get(this.meta.hostId);
+      await stub.fetch('https://directory/upsert', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code: this.meta.code,
+          roomName: this.meta.roomName || `Room ${(host && host.name) || this.meta.code}`,
+          hostName: (host && host.name) || 'Host',
+          playerCount: this.members.size,
+          maxPlayers: GC.MAX_PLAYERS,
+          status: this.world && this.world.phase !== 'match_over' ? 'playing' : 'lobby',
+          updatedAt: Date.now()
+        })
+      });
+    } catch (_e) {
+      // Directory sync is best-effort so gameplay never breaks
+    }
   }
 
   async rehydrate() {
@@ -123,6 +268,7 @@ export class GameRoom extends DurableObject {
         name: att.name,
         riderId: GC.RIDERS[att.riderId] ? att.riderId : 'bocah',
         mountId: GC.MOUNTS[att.mountId] ? att.mountId : 'domba',
+        ready: Boolean(att.ready),
         slotOrder: att.slotOrder || 0,
         input: GC.defaultInput()
       });
@@ -131,8 +277,10 @@ export class GameRoom extends DurableObject {
 
     if (this.members.size === 0) {
       if (this.meta) {
+        const oldCode = this.meta.code;
         this.meta = null;
         await this.ctx.storage.delete('meta');
+        await this.syncDirectory(oldCode);
       }
       return;
     }
@@ -141,6 +289,7 @@ export class GameRoom extends DurableObject {
       const firstId = this.members.keys().next().value;
       this.meta.hostId = firstId || null;
       await this.ctx.storage.put('meta', this.meta);
+      await this.syncDirectory();
     }
   }
 
@@ -151,17 +300,37 @@ export class GameRoom extends DurableObject {
       name: m.name,
       riderId: m.riderId,
       mountId: m.mountId,
+      ready: Boolean(m.ready),
       isHost: Boolean(this.meta && m.id === this.meta.hostId),
       isBot: false
     }));
     return {
       type: 'lobby',
       code: this.meta ? this.meta.code : '',
+      roomName: this.meta ? (this.meta.roomName || '') : '',
       hostId: this.meta ? this.meta.hostId : null,
       fillBots: this.meta ? Boolean(this.meta.fillBots) : true,
       status: this.world ? 'playing' : 'lobby',
       members: list
     };
+  }
+
+  areAllReady() {
+    if (this.members.size === 0) return false;
+    for (const m of this.members.values()) {
+      if (!m.ready) return false;
+    }
+    return true;
+  }
+
+  resetAllReady() {
+    for (const m of this.members.values()) {
+      m.ready = false;
+      const att = m.ws.deserializeAttachment();
+      if (att) {
+        m.ws.serializeAttachment({ ...att, ready: false });
+      }
+    }
   }
 
   broadcast(payload) {
@@ -264,10 +433,12 @@ export class GameRoom extends DurableObject {
     const action = (request.headers.get('X-Room-Action') || 'join').toLowerCase();
 
     if (this.members.size === 0 && this.meta) {
+      const oldCode = this.meta.code;
       this.stopLoop();
       this.world = null;
       this.meta = null;
       await this.ctx.storage.delete('meta');
+      await this.syncDirectory(oldCode);
     }
 
     if (action === 'create' && this.members.size > 0) {
@@ -284,6 +455,7 @@ export class GameRoom extends DurableObject {
       joined: false,
       roomCode,
       action,
+      ready: false,
       slotOrder: 0
     });
 
@@ -321,12 +493,14 @@ export class GameRoom extends DurableObject {
       const riderId = GC.RIDERS[msg.riderId] ? msg.riderId : 'bocah';
       const mountId = GC.MOUNTS[msg.mountId] ? msg.mountId : 'domba';
       const name = sanitizeName(msg.name, GC.RIDERS[riderId].shortName);
+      const roomName = sanitizeRoomName(msg.roomName, `Room ${name}`);
       this.slotCounter += 1;
 
       this.world = null;
       this.stopLoop();
       this.meta = {
         code,
+        roomName,
         hostId: att.id,
         fillBots: true,
         created: Date.now()
@@ -341,6 +515,7 @@ export class GameRoom extends DurableObject {
         name,
         riderId,
         mountId,
+        ready: false,
         slotOrder: this.slotCounter
       };
       ws.serializeAttachment(newAtt);
@@ -351,10 +526,12 @@ export class GameRoom extends DurableObject {
         name,
         riderId,
         mountId,
+        ready: false,
         slotOrder: this.slotCounter,
         input: GC.defaultInput()
       });
 
+      await this.syncDirectory();
       sendJson(ws, { type: 'room_joined', code, playerId: att.id });
       this.broadcast(this.serializeLobby());
       return;
@@ -393,6 +570,7 @@ export class GameRoom extends DurableObject {
         name,
         riderId,
         mountId,
+        ready: false,
         slotOrder: this.slotCounter
       };
       ws.serializeAttachment(newAtt);
@@ -403,10 +581,12 @@ export class GameRoom extends DurableObject {
         name,
         riderId,
         mountId,
+        ready: false,
         slotOrder: this.slotCounter,
         input: GC.defaultInput()
       });
 
+      await this.syncDirectory();
       sendJson(ws, { type: 'room_joined', code: this.meta.code, playerId: att.id });
       this.broadcast(this.serializeLobby());
       return;
@@ -417,14 +597,34 @@ export class GameRoom extends DurableObject {
     if (!member) return;
 
     if (msg.type === 'update_loadout') {
+      const prevRider = member.riderId;
+      const prevMount = member.mountId;
+      const prevName = member.name;
       if (GC.RIDERS[msg.riderId]) member.riderId = msg.riderId;
       if (GC.MOUNTS[msg.mountId]) member.mountId = msg.mountId;
       if (typeof msg.name === 'string') member.name = sanitizeName(msg.name, member.name);
+      if (member.riderId !== prevRider || member.mountId !== prevMount) {
+        member.ready = false;
+      }
       ws.serializeAttachment({
         ...att,
         name: member.name,
         riderId: member.riderId,
-        mountId: member.mountId
+        mountId: member.mountId,
+        ready: member.ready
+      });
+      if (this.meta.hostId === att.id && member.name !== prevName) {
+        await this.syncDirectory();
+      }
+      this.broadcast(this.serializeLobby());
+      return;
+    }
+
+    if (msg.type === 'set_ready') {
+      member.ready = Boolean(msg.ready);
+      ws.serializeAttachment({
+        ...att,
+        ready: member.ready
       });
       this.broadcast(this.serializeLobby());
       return;
@@ -440,16 +640,23 @@ export class GameRoom extends DurableObject {
 
     if (msg.type === 'start_match') {
       if (this.meta.hostId !== att.id) return;
+      if (!this.areAllReady()) {
+        sendJson(ws, { type: 'error', message: 'Semua pemain harus klik SIAP dulu sebelum Host bisa mulai!' });
+        return;
+      }
       const ok = this.startMatch();
       if (!ok) {
         sendJson(ws, { type: 'error', message: 'Minimal butuh 2 pemain (atau aktifkan Bot AI).' });
+        return;
       }
+      await this.syncDirectory();
       return;
     }
 
     if (msg.type === 'rematch') {
       if (this.meta.hostId !== att.id) return;
-      this.startMatch();
+      const ok = this.startMatch();
+      if (ok) await this.syncDirectory();
       return;
     }
 
@@ -457,6 +664,8 @@ export class GameRoom extends DurableObject {
       if (this.meta.hostId !== att.id) return;
       this.stopLoop();
       this.world = null;
+      this.resetAllReady();
+      await this.syncDirectory();
       this.broadcast(this.serializeLobby());
       return;
     }
@@ -486,13 +695,15 @@ export class GameRoom extends DurableObject {
     if (!existing || existing.ws !== ws) return;
 
     this.members.delete(att.id);
-    ws.serializeAttachment({ ...att, joined: false });
+    ws.serializeAttachment({ ...att, joined: false, ready: false });
 
     if (this.members.size === 0) {
+      const oldCode = this.meta ? this.meta.code : att.roomCode;
       this.stopLoop();
       this.world = null;
       this.meta = null;
       await this.ctx.storage.delete('meta');
+      await this.syncDirectory(oldCode);
       return;
     }
 
@@ -501,10 +712,13 @@ export class GameRoom extends DurableObject {
       this.meta.hostId = nextHostId;
       await this.ctx.storage.put('meta', this.meta);
 
+      await this.syncDirectory();
       if (this.world) {
         this.broadcast({ type: 'host_changed', hostId: this.meta.hostId });
         return;
       }
+    } else {
+      await this.syncDirectory();
     }
 
     if (!this.world) {
@@ -526,17 +740,23 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname === '/health') {
-      return new Response(
-        JSON.stringify({ ok: true, runtime: 'cloudflare-do', regionHint: 'apac' }),
-        {
-          status: 200,
+      return corsJson({ ok: true, runtime: 'cloudflare-do', regionHint: 'apac' });
+    }
+
+    if (url.pathname === '/api/rooms') {
+      if (request.method === 'OPTIONS') {
+        return new Response(null, {
+          status: 204,
           headers: {
-            'Content-Type': 'application/json; charset=utf-8',
             'Access-Control-Allow-Origin': '*',
-            'Cache-Control': 'no-store'
+            'Access-Control-Allow-Methods': 'GET, OPTIONS',
+            'Access-Control-Allow-Headers': 'Content-Type'
           }
-        }
-      );
+        });
+      }
+      const id = env.ROOM_DIRECTORY.idFromName('global-lobby');
+      const stub = env.ROOM_DIRECTORY.get(id, { locationHint: 'apac' });
+      return stub.fetch('https://directory/list', { method: 'GET' });
     }
 
     if (url.pathname === '/ws') {
