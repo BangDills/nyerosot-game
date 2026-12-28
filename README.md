@@ -1,34 +1,47 @@
 # NYEROSOT!
 
-Game arena *knockback* 4 pemain di atas panggung es licin ala **Crash Bash (PS1) — Polar Panic**, dirancang *mobile-browser first* dengan kontrol sentuh semi-transparan dan dukungan *multi-touch* penuh.
+Game arena knockback 4 pemain lantai licin berbasis browser mobile — terinspirasi dari *Crash Bash (PS1) — Polar Panic*.
 
-**Main Langsung (GitHub Pages):** https://bangdills.github.io/nyerosot-game/
+## Main Langsung
+- **GitHub Pages (Mode P2P / atau terhubung ke server dedicated via `public/config.js`):** https://bangdills.github.io/nyerosot-game/
+- **Mode Mabar 4 Pemain:** Buat room (dapat kode 4 huruf + link `?room=XXXX`), bagikan ke teman, atau isi slot kosong dengan Bot AI.
 
 ## Fitur Utama
-* **Mode Mabar Online 4 Pemain (Langsung di GitHub Pages!):**
-  * 1 pemain klik **`Buat Room (4 Pemain)`** → salin link undangan (`?room=XXXX`) atau bagikan kode 4 huruf.
-  * Hingga 3 teman lain gabung lewat link/kode tersebut dan bebas memilih **Karakter** & **Hewan** masing-masing (slot kosong otomatis bisa diisi **Bot AI** atau dimatikan oleh Host).
-* **16 Kombinasi (4 Karakter × 4 Mount):**
-  * **Karakter (Penunggang):** *Bocah Kampung* (P1), *Pak RT* (P2), *Anak Kos* (P3), *Mbak Tangguh* (P4).
-  * **Mount (Hewan):** *Domba* (*Wool Puff*), *Kuda Poni* (*Brake Kick*), *Ayam Jago* (*Panic Flap*), *Kerbau Mini* (*Heavy Stomp*).
-* **Mekanik Lantai Licin (*Risk vs Reward*):** Tetap bisa jalan-jalan sambil nyerosot; tekan atau tahan tombol **`DORONG`** untuk menerjang lawan sampai cebur. Kalau kena, lawan mental dan kamu langsung mengerem aman (*Impact Stop*); kalau meleset, kamu ikut **nyerosot panik**!
-* **Arena Menyusut & Power-Up:** Tepi es retak dan jatuh bertahap hingga *Sudden Death*, lengkap dengan **Cabai Pedas** (+power) dan **Sepatu Anti-Selip**.
-* **First to 5 Poin & Podium:** Termasuk gelar akhir pertandingan (*Tukang Seruduk*, *Raja Nyerosot*, *Si Paling Licin*).
+- **4 Karakter × 4 Hewan (16 Kombinasi):** Bocah Kampung, Pak RT, Anak Kos, Mbak Tangguh × Domba (*Wool Puff*), Kuda Poni (*Brake Kick*), Ayam Jago (*Panic Flap*), Kerbau Mini (*Heavy Stomp*).
+- **Kontrol Dual-Thumb Multi-Touch:** Joystick `MOVE` di kiri bawah, tombol `DORONG` (tap / tahan untuk charge) & `SKILL` di kanan bawah.
+- **High-Risk High-Reward:** Meleset saat dorong bikin karakter **NYEROSOT!** dan rentan kena *counter bonk* (+25% knockback).
+- **Dedicated Server Anti-Lag-Host:** Menggunakan **Cloudflare Workers + Durable Objects (SQLite, APAC hint)** sehingga tiap room berjalan terpisah di edge terdekat Indonesia — kalau salah satu pemain nge-lag atau keluar, pemain lain tetap lancar dan *host* otomatis berpindah (*Host Migration*).
+- **Indikator Ping (ms):** Muncul di kanan atas saat bermain online di server dedicated.
+- **Arena Menyusut (Sudden Death):** Lapisan es luar retak dan jatuh; power-up **Cabai Pedas** & **Sepatu Anti-Selip**.
+- **Podium & Gelar Lucu:** Skor First-to-5 dengan gelar (*Tukang Seruduk*, *Raja Nyerosot*, *Si Paling Licin*).
 
-## Kontrol
-* **HP (Browser Portrait):**
-  * Kiri bawah: Joystick **`MOVE`** (*single-surface multi-touch*).
-  * Kanan bawah: **`DORONG`** (tap cepat / tahan-lepas) & **`SKILL`** (jurus khas tiap hewan).
-* **PC:** `WASD` / tombol Panah (gerak), `Spasi` (tahan & lepas dorong), `Shift` / `E` (skill).
+## Deploy Dedicated Server ke Cloudflare (Gratis!)
 
-## Catatan Jaringan & Server WebSocket (Opsional)
-Di **GitHub Pages**, mode mabar berjalan langsung antar-perangkat (Host memegang simulasi arena, jadi pastikan tab Host tetap terbuka selama pertandingan). Jika pada jaringan seluler tertentu koneksi terhambat NAT operator, coba gunakan Wi-Fi atau ganti Host.
+1. Buka [Cloudflare Dashboard](https://dash.cloudflare.com/) → **Workers & Pages** → **Create** → **Import a repository**.
+2. Pilih repo `BangDills/nyerosot-game`.
+3. Biarkan pengaturan default (Cloudflare otomatis membaca `wrangler.jsonc`, mengaktifkan **Static Assets** dari `./docs` dan **SQLite-backed Durable Objects** `GameRoom` yang tersedia di Free Plan).
+4. Klik **Deploy**. Setiap `git push` ke `main` akan auto-deploy!
 
-Repository ini juga menyertakan server multiplayer WebSocket opsional (`server.js`) untuk hosting terpusat:
+Atau lewat CLI lokal:
+```bash
+npm install
+npm run dev:cf      # uji lokal di http://127.0.0.1:8787
+npm run deploy:cf   # deploy ke Cloudflare Workers
+```
 
+> **Opsional (Menghubungkan GitHub Pages ke URL Cloudflare):**
+> Isi `serverUrl` di `public/config.js` (dan salin ke `docs/config.js`), atau buka GitHub Pages dengan `?server=https://<nama-worker>.<subdomain>.workers.dev`.
+
+## Jalankan Server Node.js Lokal (Alternatif)
 ```bash
 npm install
 npm start
+# Buka http://localhost:8080
 ```
 
-Server berjalan pada `PORT` (default `8080`).
+## Struktur Folder
+- `worker/index.mjs` — Entrypoint Cloudflare Worker & `GameRoom` Durable Object (Hibernation WebSocket + physics loop 30 Hz + Host Migration).
+- `wrangler.jsonc` — Konfigurasi Cloudflare Workers Static Assets & Durable Objects (`new_sqlite_classes`).
+- `server.js` — Server Express + WebSocket alternatif untuk lokal / container.
+- `shared/game-core.js` — Engine fisika & aturan game isomorfik (dipakai bersama oleh browser, Worker, dan Node.js).
+- `public/` & `docs/` — Frontend HTML/CSS/JS, sprite mount, Web Audio SFX, `config.js`, dan modul fallback P2P (`net-p2p.js`).

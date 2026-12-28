@@ -14,7 +14,7 @@
       <div class="hero-parade" id="home-parade"></div>
       <div class="logo-wrap">
         <h1 class="game-title">NYEROSOT!</h1>
-        <p class="game-subtitle">Dorong lawan sampai cebur — awas meleset malah nyerosot sendiri! <span style="opacity:0.65;">(v1.5)</span></p>
+        <p class="game-subtitle">Dorong lawan sampai cebur — awas meleset malah nyerosot sendiri! <span style="opacity:0.65;">(v1.6)</span></p>
       </div>
 
       <label class="field-label" for="player-name">Nama Panggilan</label>
@@ -89,10 +89,13 @@
 
     <div class="game-hud-top">
       <div id="hud-scores" class="score-bar"></div>
-      <div class="hud-right">
-        <div id="hud-timer" class="timer-pill">00:00</div>
-        <button id="btn-mute" type="button" class="icon-btn" aria-label="Suara">🔊</button>
-        <button id="btn-exit-game" type="button" class="icon-btn" aria-label="Keluar">✕</button>
+      <div class="hud-right-wrap">
+        <div class="hud-right">
+          <div id="hud-timer" class="timer-pill">00:00</div>
+          <button id="btn-mute" type="button" class="icon-btn" aria-label="Suara">🔊</button>
+          <button id="btn-exit-game" type="button" class="icon-btn" aria-label="Keluar">✕</button>
+        </div>
+        <div id="hud-ping" class="ping-pill hidden">-- ms</div>
       </div>
     </div>
 
@@ -147,6 +150,7 @@
   </section>
 
   <script src="./shared/game-core.js"></script>
+  <script src="./config.js"></script>
   <script src="./vendor/peerjs.min.js"></script>
   <script src="./net-p2p.js"></script>
   <script src="./sprites.js"></script>

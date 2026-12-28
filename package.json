@@ -4,10 +4,15 @@
   "private": true,
   "description": "NYEROSOT! — Arena knockback multiplayer 4 pemain lantai licin berbasis browser mobile.",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "dev:cf": "wrangler dev --port 8787",
+    "deploy:cf": "wrangler deploy"
   },
   "dependencies": {
     "express": "^4.21.2",
     "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "wrangler": "^4.177.0"
   }
 }

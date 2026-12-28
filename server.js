@@ -181,6 +181,10 @@ function startMatch(room) {
       state: GameCore.serializeWorld(room.world),
       events
     });
+
+    if (room.world.phase === 'match_over') {
+      stopRoomLoop(room);
+    }
   }, Math.round(TICK_DT * 1000));
 
   return true;
@@ -201,13 +205,17 @@ function removeClientFromRoom(client) {
     return;
   }
 
+  let hostChanged = false;
   if (room.hostId === client.id) {
     const first = room.members.keys().next().value;
     room.hostId = first || null;
+    hostChanged = true;
   }
 
   if (!room.world) {
     broadcastRoom(room, serializeLobby(room));
+  } else if (hostChanged) {
+    broadcastRoom(room, { type: 'host_changed', hostId: room.hostId });
   }
 }
 
@@ -229,6 +237,11 @@ wss.on('connection', (ws) => {
     }
 
     if (!msg || typeof msg.type !== 'string') return;
+
+    if (msg.type === 'ping') {
+      sendJson(ws, { type: 'pong', t: msg.t });
+      return;
+    }
 
     if (msg.type === 'create_room') {
       removeClientFromRoom(client);

@@ -5,7 +5,39 @@
   const SL = window.SpriteLib;
   const SFX = window.SoundFX;
 
-  const useP2P = Boolean(window.STANDALONE_OFFLINE) || /(^|\.)github\.io$/i.test(location.hostname) || location.protocol === 'file:' || location.search.includes('p2p=1');
+  const urlParams = new URLSearchParams(location.search);
+
+  function normalizeWsBase(raw) {
+    const trimmed = String(raw || '').trim().replace(/\/+$/, '');
+    if (!trimmed) return '';
+    if (/^wss?:\/\//i.test(trimmed)) return trimmed;
+    if (/^https:\/\//i.test(trimmed)) return trimmed.replace(/^https:\/\//i, 'wss://');
+    if (/^http:\/\//i.test(trimmed)) return trimmed.replace(/^http:\/\//i, 'ws://');
+    return '';
+  }
+
+  function resolveServerWsBase() {
+    const paramServer = urlParams.get('server');
+    if (paramServer) {
+      const normalized = normalizeWsBase(paramServer);
+      if (normalized) return normalized;
+    }
+    const cfgServer = window.NYEROSOT_CONFIG && window.NYEROSOT_CONFIG.serverUrl;
+    if (cfgServer) {
+      const normalized = normalizeWsBase(cfgServer);
+      if (normalized) return normalized;
+    }
+    const forceP2P = Boolean(window.STANDALONE_OFFLINE)
+      || /(^|\.)github\.io$/i.test(location.hostname)
+      || location.protocol === 'file:'
+      || urlParams.get('p2p') === '1';
+    if (forceP2P) return '';
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${proto}//${location.host}`;
+  }
+
+  const serverWsBase = resolveServerWsBase();
+  const useP2P = !serverWsBase;
 
   const state = {
     mode: 'solo', // 'solo' | 'online'
@@ -21,6 +53,13 @@
     members: [],
     net: null,
     connecting: false,
+    pingMs: null,
+    pingTimer: null,
+    wsConnectTimer: null,
+    lastPingText: '',
+    lastPingLevel: '',
+    lastSentIdle: false,
+    lastSentCharging: false,
     localWorld: null,
     renderState: null,
     smoothPos: {},
@@ -264,13 +303,52 @@
     $('btn-join-room').disabled = state.connecting;
   }
 
+  function updatePingHud() {
+    const el = $('hud-ping');
+    if (!el) return;
+    if (state.mode !== 'online' || useP2P || state.pingMs === null) {
+      el.classList.add('hidden');
+      state.lastPingText = '';
+      state.lastPingLevel = '';
+      return;
+    }
+    el.classList.remove('hidden');
+    const txt = `${state.pingMs} ms`;
+    const lvl = state.pingMs >= 150 ? 'bad' : state.pingMs >= 70 ? 'mid' : 'good';
+    if (txt !== state.lastPingText) {
+      state.lastPingText = txt;
+      el.textContent = txt;
+    }
+    if (lvl !== state.lastPingLevel) {
+      state.lastPingLevel = lvl;
+      el.classList.toggle('mid', lvl === 'mid');
+      el.classList.toggle('bad', lvl === 'bad');
+    }
+  }
+
+  function clearWsTimers() {
+    if (state.pingTimer) {
+      clearInterval(state.pingTimer);
+      state.pingTimer = null;
+    }
+    if (state.wsConnectTimer) {
+      clearTimeout(state.wsConnectTimer);
+      state.wsConnectTimer = null;
+    }
+  }
+
   function disconnectOnline() {
     setConnecting(false);
+    clearWsTimers();
+    state.pingMs = null;
+    state.lastSentIdle = false;
+    state.lastSentCharging = false;
     if (state.net) {
       const old = state.net;
       state.net = null;
       try { old.close(); } catch (_e) {}
     }
+    updatePingHud();
   }
 
   function syncLoadout() {
@@ -288,6 +366,20 @@
     if (!msg || typeof msg.type !== 'string') return;
     if (msg.type === 'welcome') {
       state.myId = msg.playerId;
+    } else if (msg.type === 'pong') {
+      if (typeof msg.t === 'number') {
+        state.pingMs = Math.max(0, Math.round(Date.now() - msg.t));
+        updatePingHud();
+      }
+    } else if (msg.type === 'host_changed') {
+      state.hostId = msg.hostId;
+      const isHost = state.mode === 'solo' || state.hostId === state.myId;
+      if (state.screen === 'podium') {
+        $('btn-rematch').disabled = !isHost;
+        $('btn-change-loadout').disabled = !isHost;
+      } else if (state.screen === 'lobby') {
+        renderLobby();
+      }
     } else if (msg.type === 'room_joined') {
       setConnecting(false);
       state.mode = 'online';
@@ -306,8 +398,11 @@
       renderLobby();
     } else if (msg.type === 'match_start') {
       resetVisualEffects();
+      state.lastSentIdle = false;
+      state.lastSentCharging = false;
       state.renderState = msg.state;
       showScreen('game');
+      updatePingHud();
     } else if (msg.type === 'state') {
       state.renderState = msg.state;
       if (Array.isArray(msg.events)) {
@@ -324,7 +419,10 @@
 
   function handleNetClose(reason) {
     setConnecting(false);
+    clearWsTimers();
+    state.pingMs = null;
     state.net = null;
+    updatePingHud();
     if (state.mode === 'online' && state.screen !== 'home') {
       showHomeStatus(reason || 'Koneksi ke room terputus.', false);
       state.mode = 'solo';
@@ -335,11 +433,11 @@
     }
   }
 
-  function connectWebSocket(onOpenAction) {
+  function connectWebSocket(queryPath, onOpenAction) {
     disconnectOnline();
     setConnecting(true);
-    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${proto}//${location.host}/ws`);
+    let opened = false;
+    const ws = new WebSocket(`${serverWsBase}/ws${queryPath}`);
     const adapter = {
       send: (obj) => {
         if (ws.readyState === WebSocket.OPEN) {
@@ -352,16 +450,36 @@
     };
     state.net = adapter;
 
+    state.wsConnectTimer = setTimeout(() => {
+      if (!opened && state.net === adapter) {
+        disconnectOnline();
+        showHomeStatus('Koneksi ke server habis waktu. Coba lagi ya.', false);
+      }
+    }, 10000);
+
     ws.onopen = () => {
+      if (state.net !== adapter) return;
+      opened = true;
+      if (state.wsConnectTimer) {
+        clearTimeout(state.wsConnectTimer);
+        state.wsConnectTimer = null;
+      }
+      adapter.send({ type: 'ping', t: Date.now() });
+      state.pingTimer = setInterval(() => {
+        if (state.net === adapter && ws.readyState === WebSocket.OPEN) {
+          adapter.send({ type: 'ping', t: Date.now() });
+        }
+      }, 3000);
       onOpenAction(adapter);
     };
     ws.onerror = () => {
+      if (state.net !== adapter) return;
       setConnecting(false);
       showHomeStatus('Gagal terhubung ke server mabar. Coba lagi atau main Solo vs 3 Bot.', false);
     };
     ws.onclose = () => {
       if (state.net === adapter) {
-        handleNetClose('Koneksi ke room terputus.');
+        handleNetClose(opened ? 'Koneksi ke room terputus.' : '');
       }
     };
     ws.onmessage = (ev) => {
@@ -398,7 +516,7 @@
     }
 
     showHomeStatus('Membuat room online...', true);
-    connectWebSocket((net) => {
+    connectWebSocket('?action=create', (net) => {
       net.send({
         type: 'create_room',
         name: profile.name,
@@ -431,7 +549,7 @@
     }
 
     showHomeStatus(`Menghubungkan ke room ${code}...`, true);
-    connectWebSocket((net) => {
+    connectWebSocket(`?action=join&room=${encodeURIComponent(code)}`, (net) => {
       net.send({
         type: 'join_room',
         code,
@@ -895,14 +1013,27 @@
   function sendOnlineInputNow() {
     if (state.mode !== 'online' || !state.net) return;
     gatherCombinedInput();
+    const dx = Number(state.input.dx.toFixed(2));
+    const dy = Number(state.input.dy.toFixed(2));
+    const charging = Boolean(state.input.charging);
+    const hasAction = Boolean(state.input.releaseDash || state.input.skill);
+    const chargingChanged = charging !== state.lastSentCharging;
+    const isIdle = dx === 0 && dy === 0 && !charging && !hasAction;
+
+    if (isIdle && !chargingChanged && state.lastSentIdle) {
+      return;
+    }
+
     state.net.send({
       type: 'input',
-      dx: Number(state.input.dx.toFixed(2)),
-      dy: Number(state.input.dy.toFixed(2)),
-      charging: state.input.charging,
+      dx,
+      dy,
+      charging,
       releaseDash: state.input.releaseDash,
       skill: state.input.skill
     });
+    state.lastSentIdle = isIdle;
+    state.lastSentCharging = charging;
     state.input.releaseDash = false;
     state.input.skill = false;
   }
@@ -977,9 +1108,12 @@
         openPodium(state.renderState);
         return;
       }
-    } else if (state.mode === 'online' && now - state.lastInputSend >= 33) {
-      state.lastInputSend = now;
-      sendOnlineInputNow();
+    } else if (state.mode === 'online') {
+      const chargingChanged = Boolean(state.input.charging) !== state.lastSentCharging;
+      if (chargingChanged || state.input.releaseDash || state.input.skill || now - state.lastInputSend >= 45) {
+        state.lastInputSend = now;
+        sendOnlineInputNow();
+      }
     }
 
     // Visual trail ticks & smooth 60 FPS interpolation for online mode
@@ -1395,7 +1529,11 @@
     });
 
     $('btn-copy-link').addEventListener('click', async () => {
-      const url = `${location.origin}${location.pathname}?room=${state.roomCode}`;
+      const shareParams = new URLSearchParams();
+      shareParams.set('room', state.roomCode);
+      const paramServer = urlParams.get('server');
+      if (paramServer) shareParams.set('server', paramServer);
+      const url = `${location.origin}${location.pathname}?${shareParams.toString()}`;
       try {
         await navigator.clipboard.writeText(url);
         $('btn-copy-link').textContent = 'Link Disalin! Kirim ke Teman';
@@ -1470,8 +1608,7 @@
   SL.preloadAssets();
 
   // Auto-fill room code from ?room=XXXX link (works on GitHub Pages too!)
-  const params = new URLSearchParams(location.search);
-  const autoRoom = params.get('room');
+  const autoRoom = urlParams.get('room');
   if (autoRoom) {
     const cleanCode = autoRoom.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
     if (cleanCode.length === 4) {
