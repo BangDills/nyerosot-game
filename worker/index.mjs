@@ -200,16 +200,97 @@ export class GameRoom extends DurableObject {
     this.tickInterval = null;
     this.lastTickAt = 0;
     this.slotCounter = 0;
+    this.dirRooms = null;
 
     this.ctx.blockConcurrencyWhile(async () => {
       await this.rehydrate();
     });
   }
 
+  async ensureDirLoaded() {
+    if (this.dirRooms === null) {
+      const stored = await this.ctx.storage.get('dir_rooms');
+      this.dirRooms = stored && typeof stored === 'object' ? stored : {};
+    }
+  }
+
+  pruneDirStale() {
+    const now = Date.now();
+    let changed = false;
+    for (const [code, info] of Object.entries(this.dirRooms)) {
+      if (!info || info.playerCount <= 0 || now - (info.updatedAt || 0) > DIR_TTL_MS) {
+        delete this.dirRooms[code];
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  async handleDirectoryFetch(request, url) {
+    if (request.method === 'POST' && url.pathname === '/__dir/upsert') {
+      let body;
+      try {
+        body = await request.json();
+      } catch (_e) {
+        return new Response('bad json', { status: 400 });
+      }
+      if (!body || !body.code) return new Response('missing code', { status: 400 });
+      await this.ensureDirLoaded();
+      this.pruneDirStale();
+      const code = String(body.code).toUpperCase().slice(0, 4);
+      const playerCount = Math.max(0, Number(body.playerCount) || 0);
+      if (playerCount <= 0) {
+        delete this.dirRooms[code];
+      } else {
+        this.dirRooms[code] = {
+          code,
+          roomName: sanitizeRoomName(body.roomName, `Room ${body.hostName || code}`),
+          hostName: sanitizeName(body.hostName, 'Host'),
+          playerCount,
+          maxPlayers: Number(body.maxPlayers) || GC.MAX_PLAYERS,
+          status: body.status === 'playing' ? 'playing' : 'lobby',
+          updatedAt: Number(body.updatedAt) || Date.now()
+        };
+      }
+      await this.ctx.storage.put('dir_rooms', this.dirRooms);
+      return corsJson({ ok: true });
+    }
+
+    if (request.method === 'POST' && url.pathname === '/__dir/remove') {
+      let body;
+      try {
+        body = await request.json();
+      } catch (_e) {
+        return new Response('bad json', { status: 400 });
+      }
+      await this.ensureDirLoaded();
+      const code = body && body.code ? String(body.code).toUpperCase().slice(0, 4) : '';
+      if (code && this.dirRooms[code]) {
+        delete this.dirRooms[code];
+        await this.ctx.storage.put('dir_rooms', this.dirRooms);
+      }
+      return corsJson({ ok: true });
+    }
+
+    if (request.method === 'GET' && url.pathname === '/__dir/list') {
+      await this.ensureDirLoaded();
+      if (this.pruneDirStale()) {
+        await this.ctx.storage.put('dir_rooms', this.dirRooms);
+      }
+      const list = Object.values(this.dirRooms).sort((a, b) => {
+        if (a.status !== b.status) return a.status === 'lobby' ? -1 : 1;
+        return (b.updatedAt || 0) - (a.updatedAt || 0);
+      });
+      return corsJson({ rooms: list });
+    }
+
+    return new Response('Not found', { status: 404 });
+  }
+
   getDirectoryStub() {
-    if (!this.env.ROOM_DIRECTORY) return null;
-    const id = this.env.ROOM_DIRECTORY.idFromName('global-lobby');
-    return this.env.ROOM_DIRECTORY.get(id, { locationHint: 'apac' });
+    if (!this.env.GAME_ROOM) return null;
+    const id = this.env.GAME_ROOM.idFromName('__directory__');
+    return this.env.GAME_ROOM.get(id, { locationHint: 'apac' });
   }
 
   async syncDirectory(removeCode) {
@@ -219,15 +300,15 @@ export class GameRoom extends DurableObject {
       if (removeCode || !this.meta || this.members.size === 0) {
         const code = removeCode || (this.meta && this.meta.code) || '';
         if (!code) return;
-        await stub.fetch('https://directory/remove', {
+        await stub.fetch(new Request('https://nyerosot.internal/__dir/remove', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ code })
-        });
+        }));
         return;
       }
       const host = this.members.get(this.meta.hostId);
-      await stub.fetch('https://directory/upsert', {
+      await stub.fetch(new Request('https://nyerosot.internal/__dir/upsert', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -239,7 +320,7 @@ export class GameRoom extends DurableObject {
           status: this.world && this.world.phase !== 'match_over' ? 'playing' : 'lobby',
           updatedAt: Date.now()
         })
-      });
+      }));
     } catch (_e) {
       // Directory sync is best-effort so gameplay never breaks
     }
@@ -424,6 +505,11 @@ export class GameRoom extends DurableObject {
   }
 
   async fetch(request) {
+    const url = new URL(request.url);
+    if (url.pathname.startsWith('/__dir/')) {
+      return this.handleDirectoryFetch(request, url);
+    }
+
     const upgrade = (request.headers.get('Upgrade') || '').toLowerCase();
     if (upgrade !== 'websocket') {
       return new Response('Expected WebSocket upgrade', { status: 426 });
@@ -754,9 +840,16 @@ export default {
           }
         });
       }
-      const id = env.ROOM_DIRECTORY.idFromName('global-lobby');
-      const stub = env.ROOM_DIRECTORY.get(id, { locationHint: 'apac' });
-      return stub.fetch('https://directory/list', { method: 'GET' });
+      try {
+        if (!env.GAME_ROOM) {
+          return corsJson({ rooms: [], error: 'GAME_ROOM binding missing' }, 500);
+        }
+        const id = env.GAME_ROOM.idFromName('__directory__');
+        const stub = env.GAME_ROOM.get(id, { locationHint: 'apac' });
+        return await stub.fetch(new Request('https://nyerosot.internal/__dir/list', { method: 'GET' }));
+      } catch (err) {
+        return corsJson({ rooms: [], error: (err && err.message) || 'directory_error' }, 500);
+      }
     }
 
     if (url.pathname === '/ws') {
